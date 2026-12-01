@@ -24,20 +24,83 @@ func normalizeThemeID(id string) string {
 }
 
 func RegisterTheme(theme *HighlightTheme) error {
-	normalizedID := normalizeThemeID(theme.ID)
-	if normalizedID == "" {
-		return fmt.Errorf("theme id cannot be empty")
+	return RegisterThemes([]*HighlightTheme{theme})
+}
+
+// RegisterThemes 原子注册一组主题：全部校验通过才整体写入，任一冲突则全部不写入，
+// 调用方不会看到半初始化状态。同一主题指针重复注册幂等放行；同 ID 的不同主题实例仍拒绝。
+func RegisterThemes(themes []*HighlightTheme) error {
+	ids := make([]string, len(themes))
+	for i, theme := range themes {
+		normalizedID := normalizeThemeID(theme.ID)
+		if normalizedID == "" {
+			return fmt.Errorf("theme id cannot be empty")
+		}
+		ids[i] = normalizedID
 	}
 
 	registryMu.Lock()
 	defer registryMu.Unlock()
 
-	if existing, ok := themeRegistry[normalizedID]; ok && existing != theme {
-		return fmt.Errorf("theme %q is already registered", theme.ID)
+	seen := make(map[string]*HighlightTheme)
+	for i, theme := range themes {
+		id := ids[i]
+		if existing, ok := themeRegistry[id]; ok && existing != theme {
+			return fmt.Errorf("theme %q is already registered", theme.ID)
+		}
+		if prev, ok := seen[id]; ok && prev != theme {
+			return fmt.Errorf("theme %q is already registered", theme.ID)
+		}
+		seen[id] = theme
 	}
 
-	themeRegistry[normalizedID] = theme
+	for i, theme := range themes {
+		themeRegistry[ids[i]] = theme
+	}
 	return nil
+}
+
+// isThemeRegistered 报告指定主题指针是否已按其 ID 注册（指针同一性，而非仅 ID 存在）。
+func isThemeRegistered(t *HighlightTheme) bool {
+	registryMu.RLock()
+	defer registryMu.RUnlock()
+	existing, ok := themeRegistry[normalizeThemeID(t.ID)]
+	return ok && existing == t
+}
+
+// registerThemesAbsent 尽力注册一组主题，尊重既有注册：ID 已被不同主题实例占用的跳过
+// （不覆盖、不报错），其余在同一临界区内原子写入；同一指针已注册时幂等。
+func registerThemesAbsent(themes []*HighlightTheme) {
+	type entry struct {
+		t  *HighlightTheme
+		id string
+	}
+	entries := make([]entry, 0, len(themes))
+	for _, t := range themes {
+		if id := normalizeThemeID(t.ID); id != "" {
+			entries = append(entries, entry{t: t, id: id})
+		}
+	}
+
+	registryMu.Lock()
+	defer registryMu.Unlock()
+
+	seen := make(map[string]*HighlightTheme)
+	accepted := make([]entry, 0, len(entries))
+	for _, e := range entries {
+		if existing, ok := themeRegistry[e.id]; ok && existing != e.t {
+			continue
+		}
+		if prev, ok := seen[e.id]; ok && prev != e.t {
+			continue
+		}
+		seen[e.id] = e.t
+		accepted = append(accepted, e)
+	}
+
+	for _, e := range accepted {
+		themeRegistry[e.id] = e.t
+	}
 }
 
 func GetTheme(themeID string) (*HighlightTheme, error) {

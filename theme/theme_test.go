@@ -1,6 +1,7 @@
 package theme
 
 import (
+	"sync"
 	"testing"
 )
 
@@ -47,6 +48,93 @@ func TestRegisterTheme_Duplicate(t *testing.T) {
 	err := RegisterTheme(theme2)
 	if err == nil {
 		t.Fatal("expected error for duplicate registration")
+	}
+}
+
+func TestRegisterThemes_AtomicRollback(t *testing.T) {
+	ClearRegistry()
+
+	seed := &HighlightTheme{ID: "dup", Styles: ThemeStyleMap{}}
+	if err := RegisterTheme(seed); err != nil {
+		t.Fatalf("seed register: %v", err)
+	}
+	other := &HighlightTheme{ID: "other", Styles: ThemeStyleMap{}}
+	conflict := &HighlightTheme{ID: "dup", Styles: ThemeStyleMap{}}
+	if err := RegisterThemes([]*HighlightTheme{other, conflict}); err == nil {
+		t.Fatal("expected conflict error")
+	}
+	if _, err := GetTheme("other"); err == nil {
+		t.Error("other should not be registered when batch conflicts (atomic rollback)")
+	}
+}
+
+func TestRegisterBuiltInThemes_Idempotent(t *testing.T) {
+	ClearRegistry()
+	RegisterBuiltInThemes()
+	RegisterBuiltInThemes() // 同一指针集合重复注册不应 panic
+	if _, err := GetTheme("github-light"); err != nil {
+		t.Errorf("github-light missing after double register: %v", err)
+	}
+}
+
+func TestEnsureBuiltinsRegistered_PartialInit(t *testing.T) {
+	ClearRegistry()
+	if err := RegisterTheme(DarkPlusTheme); err != nil {
+		t.Fatalf("seed default theme: %v", err)
+	}
+	EnsureBuiltinsRegistered()
+	for _, th := range presetBuiltInThemes {
+		if _, err := GetTheme(th.ID); err != nil {
+			t.Errorf("preset %q not backfilled after Ensure: %v", th.ID, err)
+		}
+	}
+}
+
+func TestEnsureBuiltinsRegistered_ConcurrentFirst(t *testing.T) {
+	ClearRegistry()
+	var wg sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("EnsureBuiltinsRegistered panicked: %v", r)
+				}
+			}()
+			EnsureBuiltinsRegistered()
+		}()
+	}
+	wg.Wait()
+	if _, err := GetTheme(DefaultThemeID); err != nil {
+		t.Errorf("default theme missing: %v", err)
+	}
+	for _, th := range presetBuiltInThemes {
+		if _, err := GetTheme(th.ID); err != nil {
+			t.Errorf("preset %q missing after concurrent Ensure: %v", th.ID, err)
+		}
+	}
+}
+
+// TestEnsureBuiltinsRegistered_RespectsCustomTheme 预注册占用内置 ID 的自定义主题后，
+// Ensure 不覆盖、不 panic，且补齐其余空闲内置主题（I1）。
+func TestEnsureBuiltinsRegistered_RespectsCustomTheme(t *testing.T) {
+	ClearRegistry()
+	t.Cleanup(func() { ClearRegistry(); RegisterBuiltInThemes() })
+	custom := &HighlightTheme{ID: "github-light", Styles: ThemeStyleMap{}}
+	if err := RegisterTheme(custom); err != nil {
+		t.Fatalf("register custom theme: %v", err)
+	}
+	EnsureBuiltinsRegistered()
+	got, err := GetTheme("github-light")
+	if err != nil || got != custom {
+		t.Error("custom github-light should be preserved, not overwritten by builtin")
+	}
+	if _, err := GetTheme(DefaultThemeID); err != nil {
+		t.Errorf("default theme should be backfilled: %v", err)
+	}
+	if _, err := GetTheme("dracula"); err != nil {
+		t.Errorf("dracula should be backfilled despite github-light preemption: %v", err)
 	}
 }
 

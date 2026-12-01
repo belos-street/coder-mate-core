@@ -44,9 +44,7 @@ var builtinLanguages = []core.LanguageAdapter{
 }
 
 func RegisterBuiltins() {
-	for _, lang := range builtinLanguages {
-		if err := core.RegisterLanguage(lang); err != nil {
-			panic(fmt.Sprintf("language: register built-in %q: %v", lang.ID(), err))
-		}
+	if err := core.RegisterLanguages(builtinLanguages); err != nil {
+		panic(fmt.Sprintf("language: register built-ins: %v", err))
 	}
 }

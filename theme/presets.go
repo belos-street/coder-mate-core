@@ -2,6 +2,7 @@ package theme
 
 import (
 	"fmt"
+	"sync"
 
 	"code-mate-core/theme/darkplus"
 )
@@ -287,27 +288,39 @@ var presetBuiltInThemes = []*HighlightTheme{
 	SolarizedLightTheme,
 }
 
-// EnsureBuiltinsRegistered 幂等注册内置主题：默认主题已存在时跳过；
-// 注册表被 ClearRegistry 清空（如测试场景）后再次调用会自动重建。
-// 存在性检查与注册均在注册表锁内，并发调用安全且幂等。
+// themesMu 串行化「完整性检查 + 补齐注册」，保证并发首次调用时其他 Ensure 调用方
+// 不会看到半初始化状态。
+var themesMu sync.Mutex
+
+// EnsureBuiltinsRegistered 幂等补齐内置主题：按内置指针同一性核对完整性（而非仅 ID），
+// 仅注册尚未被占用的内置，尊重调用方预注册的自定义主题（不覆盖、不 panic）；注册表被
+// ClearRegistry 清空（如测试场景）后再次调用会自动重建。检查与注册在同一临界区内完成，并发调用安全且幂等。
+// 若某内置 ID 已被不同主题实例占用，该内置不会被补齐——此为尊重自定义的预期行为。
 func EnsureBuiltinsRegistered() {
-	registryMu.RLock()
-	_, ok := themeRegistry[DefaultThemeID]
-	registryMu.RUnlock()
-	if !ok {
-		RegisterBuiltInThemes()
+	themesMu.Lock()
+	defer themesMu.Unlock()
+	if builtInThemesComplete() {
+		return
 	}
+	registerThemesAbsent(append([]*HighlightTheme{DarkPlusTheme}, presetBuiltInThemes...))
+}
+
+// builtInThemesComplete 报告全部内置主题是否均已按指针同一性注册（须在 themesMu 临界区内调用）。
+func builtInThemesComplete() bool {
+	if !isThemeRegistered(DarkPlusTheme) {
+		return false
+	}
+	for _, theme := range presetBuiltInThemes {
+		if !isThemeRegistered(theme) {
+			return false
+		}
+	}
+	return true
 }
 
 func RegisterBuiltInThemes() {
-	mustRegisterTheme(DarkPlusTheme)
-	for _, theme := range presetBuiltInThemes {
-		mustRegisterTheme(theme)
-	}
-}
-
-func mustRegisterTheme(theme *HighlightTheme) {
-	if err := RegisterTheme(theme); err != nil {
-		panic(fmt.Sprintf("theme: register built-in theme %q: %v", theme.ID, err))
+	all := append([]*HighlightTheme{DarkPlusTheme}, presetBuiltInThemes...)
+	if err := RegisterThemes(all); err != nil {
+		panic(fmt.Sprintf("theme: register built-in themes: %v", err))
 	}
 }
