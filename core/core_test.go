@@ -520,6 +520,107 @@ func TestRegisterLanguage_Duplicate(t *testing.T) {
 	}
 }
 
+func TestRegisterLanguage_IdempotentSameInstance(t *testing.T) {
+	ClearRegistry()
+
+	lang := NewSimpleAdapter("javascript", []string{"js"}, func(code string) TokenStream { return nil })
+	if err := RegisterLanguage(lang); err != nil {
+		t.Fatalf("first register: %v", err)
+	}
+	// 同一指针实例重复注册必须幂等放行（H1：reflect.DeepEqual 对 func 恒 false 会误拒）
+	if err := RegisterLanguage(lang); err != nil {
+		t.Fatalf("same instance re-register should be idempotent, got: %v", err)
+	}
+}
+
+func TestRegisterLanguage_DifferentImplSameID(t *testing.T) {
+	ClearRegistry()
+
+	a := NewSimpleAdapter("javascript", []string{"js"}, func(code string) TokenStream { return nil })
+	b := NewSimpleAdapter("javascript", []string{"js"}, func(code string) TokenStream { return nil })
+	if err := RegisterLanguage(a); err != nil {
+		t.Fatalf("first register: %v", err)
+	}
+	// 同 ID 的不同实现仍须拒绝，不得静默覆盖
+	if err := RegisterLanguage(b); err == nil {
+		t.Fatal("different implementation with same ID should be rejected")
+	}
+}
+
+func TestRegisterLanguages_AtomicRollback(t *testing.T) {
+	ClearRegistry()
+
+	seed := NewSimpleAdapter("python", []string{"py"}, func(code string) TokenStream { return nil })
+	if err := RegisterLanguage(seed); err != nil {
+		t.Fatalf("seed register: %v", err)
+	}
+	// 批内 rust 合法、python 与已注册实例冲突 → 整批不写入（原子性）
+	rust := NewSimpleAdapter("rust", []string{"rs"}, func(code string) TokenStream { return nil })
+	conflict := NewSimpleAdapter("python", []string{"py"}, func(code string) TokenStream { return nil })
+	if err := RegisterLanguages([]LanguageAdapter{rust, conflict}); err == nil {
+		t.Fatal("expected conflict error")
+	}
+	if _, ok := GetLanguage("rust"); ok {
+		t.Error("rust should not be registered when batch conflicts (atomic rollback)")
+	}
+}
+
+func TestRegisterLanguages_BatchIdempotent(t *testing.T) {
+	ClearRegistry()
+
+	batch := []LanguageAdapter{
+		NewSimpleAdapter("python", []string{"py"}, func(code string) TokenStream { return nil }),
+		NewSimpleAdapter("rust", []string{"rs"}, func(code string) TokenStream { return nil }),
+	}
+	if err := RegisterLanguages(batch); err != nil {
+		t.Fatalf("first batch: %v", err)
+	}
+	if err := RegisterLanguages(batch); err != nil {
+		t.Fatalf("same batch re-register should be idempotent: %v", err)
+	}
+}
+
+func TestIsLanguageRegistered_IdentityAndAliases(t *testing.T) {
+	ClearRegistry()
+
+	lang := NewSimpleAdapter("javascript", []string{"js"}, func(code string) TokenStream { return nil })
+	if IsLanguageRegistered(lang) {
+		t.Fatal("should not be registered before registration")
+	}
+	RegisterLanguage(lang)
+	if !IsLanguageRegistered(lang) {
+		t.Fatal("should be registered after registration")
+	}
+
+	// 同 ID 但无别名的自定义适配器不算「内置已就绪」
+	ClearRegistry()
+	custom := NewSimpleAdapter("javascript", nil, func(code string) TokenStream { return nil })
+	RegisterLanguage(custom)
+	if IsLanguageRegistered(lang) {
+		t.Error("custom same-ID adapter without aliases should not count as builtin registered")
+	}
+}
+
+func TestRegisterLanguagesAbsent_SkipsOccupied(t *testing.T) {
+	ClearRegistry()
+
+	custom := NewSimpleAdapter("javascript", nil, func(code string) TokenStream { return nil })
+	RegisterLanguage(custom)
+	js := NewSimpleAdapter("javascript", []string{"js"}, func(code string) TokenStream { return nil })
+	rust := NewSimpleAdapter("rust", []string{"rs"}, func(code string) TokenStream { return nil })
+	RegisterLanguagesAbsent([]LanguageAdapter{js, rust})
+
+	if got, _ := GetLanguage("javascript"); got != custom {
+		t.Error("occupied javascript should not be overwritten")
+	}
+	if _, ok := GetLanguage("rust"); !ok {
+		t.Error("free rust should be registered")
+	}
+	if _, ok := GetLanguage("js"); ok {
+		t.Error("js alias should not be added when javascript is occupied by custom")
+	}
+}
+
 func TestGetLanguage_CaseInsensitive(t *testing.T) {
 	ClearRegistry()
 
