@@ -1,6 +1,8 @@
 package benchmark
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	codematecore "code-mate-core"
@@ -249,5 +251,37 @@ func BenchmarkUpdateTheme(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		hl.UpdateTheme("github-light")
 		hl.UpdateTheme("dark-plus")
+	}
+}
+
+// --- Warm-cache theme switch (H3: 应 O(1)，不锁内全量重刷) ---
+
+func BenchmarkUpdateTheme_WarmCache(b *testing.B) {
+	hl := codematecore.NewHighlighter(codematecore.HighlighterOptions{})
+	unit := strings.Repeat("const value = compute(123, \"text\"); // comment\n", 40)
+	for i := 0; i < 200; i++ {
+		if _, err := hl.CodeToHtml(fmt.Sprintf("// v%d\n", i)+unit, "javascript"); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		hl.UpdateTheme("github-light")
+		hl.UpdateTheme("dark-plus")
+	}
+}
+
+// --- Oversized input (P2: 不建 cache key、不入缓存) ---
+
+func BenchmarkCodeToHtml_Oversized(b *testing.B) {
+	hl := codematecore.NewHighlighter(codematecore.HighlighterOptions{})
+	code := strings.Repeat("const value = 1; // comment\n", 3000)
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if _, err := hl.CodeToHtml(code, "javascript"); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
