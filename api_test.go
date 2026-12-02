@@ -1,6 +1,7 @@
 package codematecore
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -418,32 +419,6 @@ func TestStringifyInlineStyle_Empty(t *testing.T) {
 	}
 }
 
-func TestCloneTokenStream(t *testing.T) {
-	original := core.TokenStream{
-		{
-			{
-				Text:  "hello",
-				Scope: "test",
-				Line:  1,
-				Col:   [2]int{1, 5},
-				Style: core.TokenStyle{"color": "#FFF"},
-			},
-		},
-	}
-
-	cloned := cloneTokenStream(original)
-
-	original[0][0].Style["color"] = "modified"
-	original[0][0].Col = [2]int{99, 100}
-
-	if cloned[0][0].Style["color"] != "#FFF" {
-		t.Error("clone should have independent style map")
-	}
-	if cloned[0][0].Col != [2]int{1, 5} {
-		t.Error("clone should have independent Col")
-	}
-}
-
 func TestNormalizeLanguageID(t *testing.T) {
 	id, err := normalizeLanguageID("  JavaScript  ")
 	if err != nil {
@@ -604,5 +579,128 @@ func TestCodeToHtml_AttributeInjectionEscaped(t *testing.T) {
 	}
 	if !strings.Contains(html, `class="code-line ln-&quot; onfocus=&quot;alert(2)1"`) {
 		t.Error("expected escaped lineClassPrefix in class attribute")
+	}
+}
+
+// TestCache_ByteBudgetEviction 缓存代码字节总账不得超过 maxCacheBytes（H2）。
+// 直接对 evictLocked 注入合成条目验证预算不变量，避免真实解析 >4MB 代码在 race
+// 插桩下的重量级开销；真实路径记账由 TestCache_LRUEvictionOrder 等覆盖。
+func TestCache_ByteBudgetEviction(t *testing.T) {
+	hl := NewHighlighter(HighlighterOptions{}).(*highlighter)
+	insert := func(key string, bytes int) {
+		hl.mu.Lock()
+		defer hl.mu.Unlock()
+		hl.evictLocked(bytes)
+		e := &cachedEntry{key: key, codeBytes: bytes}
+		e.elem = hl.lru.PushFront(e)
+		hl.cache[key] = e
+		hl.cacheBytes += bytes
+	}
+	const chunk = 32 * 1024
+	n := maxCacheBytes/chunk + 50
+	for i := 0; i < n; i++ {
+		insert(fmt.Sprintf("k%d", i), chunk)
+	}
+	if hl.cacheBytes > maxCacheBytes {
+		t.Errorf("cacheBytes %d exceeds budget %d", hl.cacheBytes, maxCacheBytes)
+	}
+	if len(hl.cache) >= n {
+		t.Errorf("expected eviction: len=%d n=%d", len(hl.cache), n)
+	}
+	if _, ok := hl.cache[fmt.Sprintf("k%d", n-1)]; !ok {
+		t.Error("most recent entry should remain after eviction")
+	}
+	if _, ok := hl.cache["k0"]; ok {
+		t.Error("oldest entry should be evicted")
+	}
+	if hl.lru.Len() != len(hl.cache) {
+		t.Errorf("lru/list desync: lru=%d cache=%d", hl.lru.Len(), len(hl.cache))
+	}
+}
+
+// TestCache_LRUEvictionOrder 条目数超限时按 LRU 逐出最旧而非整体重置（H2）。
+func TestCache_LRUEvictionOrder(t *testing.T) {
+	hl := NewHighlighter(HighlighterOptions{}).(*highlighter)
+	for i := 0; i < maxCacheEntries+1; i++ {
+		if _, err := hl.CodeToTokens(fmt.Sprintf("const x%d = 1;", i), "javascript"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(hl.cache) != maxCacheEntries {
+		t.Errorf("len=%d want %d", len(hl.cache), maxCacheEntries)
+	}
+	if _, ok := hl.cache[createCacheKey("javascript", "const x0 = 1;")]; ok {
+		t.Error("oldest entry should be evicted")
+	}
+	if _, ok := hl.cache[createCacheKey("javascript", fmt.Sprintf("const x%d = 1;", maxCacheEntries))]; !ok {
+		t.Error("newest entry should remain")
+	}
+	// 真实路径记账一致性：总账等于各条目 codeBytes 之和
+	sum := 0
+	for _, e := range hl.cache {
+		sum += e.codeBytes
+	}
+	if hl.cacheBytes != sum {
+		t.Errorf("accounting desync: cacheBytes=%d sum=%d", hl.cacheBytes, sum)
+	}
+	if hl.lru.Len() != len(hl.cache) {
+		t.Errorf("lru/list desync: lru=%d cache=%d", hl.lru.Len(), len(hl.cache))
+	}
+}
+
+// TestUpdateTheme_LazyKeepsBaseRows 主题切换仅换指针，不重刷缓存 baseRows（H3）。
+func TestUpdateTheme_LazyKeepsBaseRows(t *testing.T) {
+	hl := NewHighlighter(HighlighterOptions{}).(*highlighter)
+	if _, err := hl.CodeToTokens("const x = 1;", "javascript"); err != nil {
+		t.Fatal(err)
+	}
+	entry := hl.cache[createCacheKey("javascript", "const x = 1;")]
+	base := entry.baseRows
+	bytesBefore := hl.cacheBytes
+	if err := hl.UpdateTheme("github-light"); err != nil {
+		t.Fatal(err)
+	}
+	if len(entry.baseRows) != len(base) || &entry.baseRows[0] != &base[0] {
+		t.Error("UpdateTheme should not rebuild baseRows")
+	}
+	if hl.cacheBytes != bytesBefore {
+		t.Error("UpdateTheme should not change cache accounting")
+	}
+	rows, err := hl.CodeToTokens("const x = 1;", "javascript")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range rows {
+		for _, tok := range row {
+			if tok.Text == "const" {
+				found = true
+				if tok.Style["color"] != "#D73A49" {
+					t.Errorf("expected github-light color, got %v", tok.Style["color"])
+				}
+			}
+		}
+	}
+	if !found {
+		t.Error("const token missing")
+	}
+}
+
+// TestOversizedCode_NotCached 超长输入不建 key、不入缓存（P2）。
+func TestOversizedCode_NotCached(t *testing.T) {
+	hl := NewHighlighter(HighlighterOptions{}).(*highlighter)
+	code := strings.Repeat("const value = 1; // comment\n", 3000)
+	if len(code) <= maxCacheableCodeLen {
+		t.Fatalf("code should be oversized: %d", len(code))
+	}
+	rows, err := hl.CodeToTokens(code, "javascript")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) == 0 {
+		t.Error("expected tokens for oversized code")
+	}
+	if len(hl.cache) != 0 || hl.cacheBytes != 0 {
+		t.Errorf("oversized code must not be cached: len=%d bytes=%d", len(hl.cache), hl.cacheBytes)
 	}
 }

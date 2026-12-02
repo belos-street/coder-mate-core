@@ -1,6 +1,7 @@
 package codematecore
 
 import (
+	"container/list"
 	"fmt"
 	"sort"
 	"strconv"
@@ -13,28 +14,48 @@ import (
 )
 
 const (
-	// maxCacheEntries 缓存条目上限：超限时整体重置，保证服务端对任意
-	// 用户输入调用时内存有界（简单有界策略，非严格 LRU）
+	// maxCacheEntries 缓存条目上限（与字节预算共同约束，LRU 逐出）
 	maxCacheEntries = 1024
 	// maxCacheableCodeLen 超长代码不入缓存：大文件重复高亮的缓存价值低，
 	// 却占用大量内存
 	maxCacheableCodeLen = 64 * 1024
+	// maxCacheBytes 缓存代码字节预算：按 len(code) 记账，超限从 LRU 队尾逐出。
+	// 注意这是代码字节预算而非精确堆上界——token/style map 会放大堆占用，
+	// 阈值由 worst-case 内存 benchmark 校准（见 REVIEW.md 批次 2）。
+	maxCacheBytes = 4 * 1024 * 1024
 )
 
+// cachedEntry 只存未样式化的 baseRows：styledRows 读取时按当前主题惰性生成，
+// 使主题切换无需重刷缓存、缓存内存约减半。baseRows 创建后不可变。
 type cachedEntry struct {
-	baseRows   core.TokenStream
-	styledRows core.TokenStream
+	key       string
+	baseRows  core.TokenStream
+	codeBytes int
+	elem      *list.Element
+}
+
+// themeState 绑定一个主题与其派生样式解析缓存。UpdateTheme 仅替换指针（O(1)），
+// 旧 state 随读者释放被 GC，parsed 天然只保留当前主题派生项（有界）。
+type themeState struct {
+	theme  *theme.HighlightTheme
+	mu     sync.RWMutex
+	parsed map[string]core.TokenStyle
+}
+
+func newThemeState(t *theme.HighlightTheme) *themeState {
+	return &themeState{theme: t, parsed: make(map[string]core.TokenStyle)}
 }
 
 type highlighter struct {
-	// mu 保护 cache / parsedStyleCache / currentTheme；defaultPreStyle 与
+	// mu 保护 cache / lru / cacheBytes / current；defaultPreStyle 与
 	// lineClassPrefix 构造后只读，无需加锁
-	mu               sync.Mutex
-	currentTheme     *theme.HighlightTheme
-	defaultPreStyle  string
-	lineClassPrefix  string
-	cache            map[string]*cachedEntry
-	parsedStyleCache map[string]core.TokenStyle
+	mu              sync.Mutex
+	current         *themeState
+	defaultPreStyle string
+	lineClassPrefix string
+	cache           map[string]*cachedEntry
+	lru             *list.List
+	cacheBytes      int
 }
 
 func normalizeLanguageID(lang string) (string, error) {
@@ -150,44 +171,37 @@ func stringifyInlineStyle(style core.TokenStyle) string {
 	return result
 }
 
-func cloneTokenStream(rows core.TokenStream) core.TokenStream {
-	cloned := make(core.TokenStream, len(rows))
-	for i, rowTokens := range rows {
-		cloned[i] = make([]core.Token, len(rowTokens))
-		for j, token := range rowTokens {
-			newToken := token
-			newToken.Col = token.Col
-			newStyle := make(core.TokenStyle, len(token.Style))
-			for k, v := range token.Style {
-				newStyle[k] = v
-			}
-			newToken.Style = newStyle
-			cloned[i][j] = newToken
-		}
+// styleFor 解析 scope 对应样式并拷贝为独立 map；parsed 经 RWMutex 保护（读多写少），
+// 可在 h.mu 之外并发调用。
+func (ts *themeState) styleFor(scope string) core.TokenStyle {
+	styleText := theme.ResolveScopeStyle(scope, ts.theme)
+
+	ts.mu.RLock()
+	cached, ok := ts.parsed[styleText]
+	ts.mu.RUnlock()
+	if !ok {
+		cached = parseInlineStyle(styleText)
+		ts.mu.Lock()
+		ts.parsed[styleText] = cached
+		ts.mu.Unlock()
 	}
-	return cloned
+
+	newStyle := make(core.TokenStyle, len(cached))
+	for k, v := range cached {
+		newStyle[k] = v
+	}
+	return newStyle
 }
 
-func applyThemeStyles(rows core.TokenStream, t *theme.HighlightTheme, styleCache map[string]core.TokenStyle) core.TokenStream {
+// applyThemeStyles 基于当前主题状态为 baseRows 生成全新样式化流（不修改 baseRows），
+// 返回值与缓存无别名，调用方可安全持有/修改。
+func applyThemeStyles(rows core.TokenStream, ts *themeState) core.TokenStream {
 	result := make(core.TokenStream, len(rows))
 	for i, rowTokens := range rows {
 		result[i] = make([]core.Token, len(rowTokens))
 		for j, token := range rowTokens {
-			styleText := theme.ResolveScopeStyle(token.Scope, t)
-
-			cached, ok := styleCache[styleText]
-			if !ok {
-				cached = parseInlineStyle(styleText)
-				styleCache[styleText] = cached
-			}
-
-			newStyle := make(core.TokenStyle, len(cached))
-			for k, v := range cached {
-				newStyle[k] = v
-			}
-
 			newToken := token
-			newToken.Style = newStyle
+			newToken.Style = ts.styleFor(token.Scope)
 			result[i][j] = newToken
 		}
 	}
@@ -200,13 +214,26 @@ func (h *highlighter) CodeToTokens(code, lang string) (core.TokenStream, error) 
 		return nil, err
 	}
 
+	// 超长输入不入缓存：不建 key、不查/写缓存，直接解析 + 当前主题样式化
+	if len(code) > maxCacheableCodeLen {
+		baseRows, err := language.Tokenize(code, langID)
+		if err != nil {
+			return nil, err
+		}
+		h.mu.Lock()
+		ts := h.current
+		h.mu.Unlock()
+		return applyThemeStyles(baseRows, ts), nil
+	}
+
 	cacheKey := createCacheKey(langID, code)
 
 	h.mu.Lock()
-	if cached, ok := h.cache[cacheKey]; ok {
-		rows := cloneTokenStream(cached.styledRows)
+	if entry, ok := h.cache[cacheKey]; ok {
+		h.lru.MoveToFront(entry.elem)
+		baseRows, ts := entry.baseRows, h.current
 		h.mu.Unlock()
-		return rows, nil
+		return applyThemeStyles(baseRows, ts), nil
 	}
 	h.mu.Unlock()
 
@@ -217,21 +244,35 @@ func (h *highlighter) CodeToTokens(code, lang string) (core.TokenStream, error) 
 	}
 
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	styledRows := applyThemeStyles(baseRows, h.currentTheme, h.parsedStyleCache)
-
-	// 有界缓存：超长代码不入缓存；条目超限时整体重置
-	if len(code) <= maxCacheableCodeLen {
-		if len(h.cache) >= maxCacheEntries {
-			h.cache = make(map[string]*cachedEntry)
-		}
-		h.cache[cacheKey] = &cachedEntry{
-			baseRows:   baseRows,
-			styledRows: styledRows,
-		}
+	ts := h.current
+	if entry, ok := h.cache[cacheKey]; ok {
+		// 并发未命中已插入同 key：复用既有 baseRows，避免重复记账
+		h.lru.MoveToFront(entry.elem)
+		baseRows = entry.baseRows
+	} else {
+		h.evictLocked(len(code))
+		entry := &cachedEntry{key: cacheKey, baseRows: baseRows, codeBytes: len(code)}
+		entry.elem = h.lru.PushFront(entry)
+		h.cache[cacheKey] = entry
+		h.cacheBytes += len(code)
 	}
+	h.mu.Unlock()
 
-	return cloneTokenStream(styledRows), nil
+	return applyThemeStyles(baseRows, ts), nil
+}
+
+// evictLocked 按字节预算与条目数从 LRU 队尾逐出（须持有 h.mu）。
+func (h *highlighter) evictLocked(incoming int) {
+	for h.cacheBytes+incoming > maxCacheBytes || len(h.cache) >= maxCacheEntries {
+		back := h.lru.Back()
+		if back == nil {
+			break
+		}
+		entry := back.Value.(*cachedEntry)
+		h.lru.Remove(back)
+		delete(h.cache, entry.key)
+		h.cacheBytes -= entry.codeBytes
+	}
 }
 
 func (h *highlighter) CodeToHtml(code, lang string, opts ...HtmlOption) (string, error) {
@@ -245,9 +286,9 @@ func (h *highlighter) CodeToHtml(code, lang string, opts ...HtmlOption) (string,
 		opt(o)
 	}
 
-	// currentTheme 可能被并发的 UpdateTheme 修改，先在锁内取快照
+	// current 可能被并发的 UpdateTheme 替换，先在锁内取主题快照
 	h.mu.Lock()
-	currentTheme := h.currentTheme
+	currentTheme := h.current.theme
 	h.mu.Unlock()
 
 	preStyle := h.defaultPreStyle
@@ -299,17 +340,11 @@ func (h *highlighter) UpdateTheme(t any) error {
 		return err
 	}
 
+	// 仅替换主题状态指针（O(1)）：缓存只存 baseRows，样式读取时惰性生成，
+	// 无需锁内全量重刷；旧 themeState 随读者释放被 GC。
 	h.mu.Lock()
-	defer h.mu.Unlock()
-
-	h.currentTheme = newTheme
-
-	for cacheKey, entry := range h.cache {
-		h.cache[cacheKey] = &cachedEntry{
-			baseRows:   entry.baseRows,
-			styledRows: applyThemeStyles(entry.baseRows, newTheme, h.parsedStyleCache),
-		}
-	}
+	h.current = newThemeState(newTheme)
+	h.mu.Unlock()
 
 	return nil
 }

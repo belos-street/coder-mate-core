@@ -1,6 +1,8 @@
 package codematecore
 
 import (
+	"container/list"
+
 	"code-mate-core/core"
 	"code-mate-core/language"
 	"code-mate-core/theme"
@@ -54,10 +56,10 @@ func newHighlighter(opts HighlighterOptions) *highlighter {
 	currentTheme := theme.ResolveThemeOrDefault(opts.Theme)
 
 	return &highlighter{
-		currentTheme:     currentTheme,
-		defaultPreStyle:  opts.PreStyle,
-		lineClassPrefix:  opts.LineClassPrefix,
-		cache:            make(map[string]*cachedEntry),
-		parsedStyleCache: make(map[string]core.TokenStyle),
+		current:         newThemeState(currentTheme),
+		defaultPreStyle: opts.PreStyle,
+		lineClassPrefix: opts.LineClassPrefix,
+		cache:           make(map[string]*cachedEntry),
+		lru:             list.New(),
 	}
 }
