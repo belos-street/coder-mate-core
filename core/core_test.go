@@ -621,6 +621,21 @@ func TestRegisterLanguagesAbsent_SkipsOccupied(t *testing.T) {
 	}
 }
 
+func TestRegisterLanguage_Nil(t *testing.T) {
+	ClearRegistry()
+	if err := RegisterLanguage(nil); err == nil {
+		t.Fatal("expected error for nil adapter")
+	}
+}
+
+func TestRegisterLanguages_TypedNil(t *testing.T) {
+	ClearRegistry()
+	var typedNil *simpleAdapter
+	if err := RegisterLanguages([]LanguageAdapter{typedNil}); err == nil {
+		t.Fatal("expected error for typed-nil adapter")
+	}
+}
+
 func TestGetLanguage_CaseInsensitive(t *testing.T) {
 	ClearRegistry()
 

@@ -45,6 +45,9 @@ func RegisterLanguages(langs []LanguageAdapter) error {
 	}
 	entries := make([]entry, 0, len(langs))
 	for _, lang := range langs {
+		if isNilAdapter(lang) {
+			return fmt.Errorf("language cannot be nil")
+		}
 		canonicalID, err := ensureValidID(lang.ID())
 		if err != nil {
 			return err
@@ -84,6 +87,21 @@ func RegisterLanguages(langs []LanguageAdapter) error {
 	}
 
 	return nil
+}
+
+// isNilAdapter 报告适配器是否为 nil 接口或 typed-nil（指针/接口等 nil 值）：
+// 直接调用其方法会 panic，公共 API 边界须先拦截并返回错误（M2）。
+func isNilAdapter(lang LanguageAdapter) bool {
+	if lang == nil {
+		return true
+	}
+	v := reflect.ValueOf(lang)
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan, reflect.UnsafePointer:
+		return v.IsNil()
+	default:
+		return false
+	}
 }
 
 // sameAdapter 判断两个适配器是否为同一实例：可比较类型（如指针适配器）按接口相等性
@@ -135,6 +153,9 @@ func RegisterLanguagesAbsent(langs []LanguageAdapter) {
 	}
 	entries := make([]entry, 0, len(langs))
 	for _, lang := range langs {
+		if isNilAdapter(lang) {
+			continue
+		}
 		canonicalID, err := ensureValidID(lang.ID())
 		if err != nil {
 			continue
