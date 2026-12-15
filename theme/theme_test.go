@@ -121,20 +121,117 @@ func TestEnsureBuiltinsRegistered_ConcurrentFirst(t *testing.T) {
 func TestEnsureBuiltinsRegistered_RespectsCustomTheme(t *testing.T) {
 	ClearRegistry()
 	t.Cleanup(func() { ClearRegistry(); RegisterBuiltInThemes() })
-	custom := &HighlightTheme{ID: "github-light", Styles: ThemeStyleMap{}}
+	custom := &HighlightTheme{
+		ID:           "github-light",
+		DefaultStyle: "color: #123456;",
+		Styles:       ThemeStyleMap{"default": "color: #123456;"},
+	}
 	if err := RegisterTheme(custom); err != nil {
 		t.Fatalf("register custom theme: %v", err)
 	}
 	EnsureBuiltinsRegistered()
 	got, err := GetTheme("github-light")
-	if err != nil || got != custom {
-		t.Error("custom github-light should be preserved, not overwritten by builtin")
+	if err != nil {
+		t.Fatalf("get github-light: %v", err)
+	}
+	// 自定义内容保留（未被内置覆盖）；GetTheme 返回防御拷贝，故按内容而非指针断言
+	if got.DefaultStyle != custom.DefaultStyle || got.Styles["default"] != custom.Styles["default"] {
+		t.Errorf("custom github-light should be preserved, got %+v", got)
+	}
+	if got == GithubLightTheme {
+		t.Error("custom theme must not be replaced by builtin pointer")
 	}
 	if _, err := GetTheme(DefaultThemeID); err != nil {
 		t.Errorf("default theme should be backfilled: %v", err)
 	}
 	if _, err := GetTheme("dracula"); err != nil {
 		t.Errorf("dracula should be backfilled despite github-light preemption: %v", err)
+	}
+}
+
+func TestRegisterTheme_Nil(t *testing.T) {
+	ClearRegistry()
+	if err := RegisterTheme(nil); err == nil {
+		t.Fatal("expected error for nil theme")
+	}
+}
+
+func TestResolveTheme_TypedNil(t *testing.T) {
+	ClearRegistry()
+	var nilTheme *HighlightTheme
+	if _, err := ResolveTheme(nilTheme); err == nil {
+		t.Fatal("expected error for typed-nil theme")
+	}
+}
+
+func TestGetTheme_DefensiveCopy(t *testing.T) {
+	ClearRegistry()
+	src := &HighlightTheme{
+		ID:           "copy",
+		DefaultStyle: "color: #111;",
+		Styles:       ThemeStyleMap{"default": "color: #111;"},
+	}
+	if err := RegisterTheme(src); err != nil {
+		t.Fatal(err)
+	}
+	got, err := GetTheme("copy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.DefaultStyle = "color: #999;"
+	got.Styles["default"] = "color: #999;"
+	again, err := GetTheme("copy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.DefaultStyle != "color: #111;" || again.Styles["default"] != "color: #111;" {
+		t.Error("mutating returned theme must not affect registry snapshot")
+	}
+}
+
+func TestRegisterTheme_InsulatedFromSourceMutation(t *testing.T) {
+	ClearRegistry()
+	src := &HighlightTheme{
+		ID:           "iso",
+		DefaultStyle: "color: #111;",
+		Styles:       ThemeStyleMap{"default": "color: #111;"},
+	}
+	if err := RegisterTheme(src); err != nil {
+		t.Fatal(err)
+	}
+	src.DefaultStyle = "color: #999;"
+	src.Styles["default"] = "color: #999;"
+	got, err := GetTheme("iso")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DefaultStyle != "color: #111;" {
+		t.Error("registry snapshot must be insulated from source mutation after registration")
+	}
+}
+
+func TestRegisterTheme_SamePointerDoesNotRefreshSnapshot(t *testing.T) {
+	ClearRegistry()
+	src := &HighlightTheme{
+		ID:           "no-refresh",
+		DefaultStyle: "color: #111;",
+		Styles:       ThemeStyleMap{"default": "color: #111;"},
+	}
+	if err := RegisterTheme(src); err != nil {
+		t.Fatal(err)
+	}
+	// 修改源主题后以同一指针重注册：应幂等放行且不刷新既有快照
+	src.DefaultStyle = "color: #999;"
+	src.Styles["default"] = "color: #999;"
+	if err := RegisterTheme(src); err != nil {
+		t.Fatalf("same-pointer re-register should be idempotent: %v", err)
+	}
+	got, err := GetTheme("no-refresh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DefaultStyle != "color: #111;" || got.Styles["default"] != "color: #111;" {
+		t.Error("same-pointer re-register must not refresh the existing snapshot")
 	}
 }
 
@@ -240,13 +337,25 @@ func TestResolveTheme_String(t *testing.T) {
 }
 
 func TestResolveTheme_Pointer(t *testing.T) {
-	theme := &HighlightTheme{ID: "direct", Styles: ThemeStyleMap{}}
+	theme := &HighlightTheme{
+		ID:           "direct",
+		DefaultStyle: "color: #111;",
+		Styles:       ThemeStyleMap{"default": "color: #111;"},
+	}
 	resolved, err := ResolveTheme(theme)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if resolved != theme {
-		t.Error("expected same pointer back")
+	// M3：返回防御拷贝而非调用方指针，且与调用方后续修改隔离
+	if resolved == theme {
+		t.Error("ResolveTheme should return a defensive copy, not the caller pointer")
+	}
+	if resolved.ID != theme.ID || resolved.Styles["default"] != "color: #111;" {
+		t.Error("copy should preserve content")
+	}
+	theme.Styles["default"] = "color: #999;"
+	if resolved.Styles["default"] != "color: #111;" {
+		t.Error("resolved copy must be insulated from caller mutation")
 	}
 }
 
