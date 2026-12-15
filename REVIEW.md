@@ -430,22 +430,30 @@ theme.RegisterTheme(&theme.HighlightTheme{
 
 实际提交单元：`refactor(highlighter)` baseRows-only + LRU 字节预算 + themeState 惰性样式化 + 超长短路（`5222bbd`）／ `test(benchmark)` 满缓存/超长 benchmark（`d157649`）。README 性能口径刷新归批次 4。
 
-### 批次 3｜主题边界加固（P1/P2）⬜
+### 批次 3｜主题边界加固（P1/P2）✅
 
-对应：**M1、M3、M2** ｜ 依赖：批次 2
+对应：**M1、M3、M2** ｜ 依赖：批次 2 ｜ 完成提交：`1b99bfc`（core）、`b66184d`（theme）、`cf7ba62`（highlighter + 根包回归）
 目标：封闭 style 注入面、主题不可变边界、nil/typed-nil 校验。
 
 任务：
-- [ ] `stringifyInlineStyle`/`parseInlineStyle` 对 property/value 校验或转义（至少禁 `"` `'` `<` `>`，与 `escapeHtmlAttr` 对齐）
-- [ ] 主题不可变边界：`RegisterTheme`/`ResolveTheme`/`UpdateTheme` 深拷贝入参；`GetTheme`/`ListThemes` 返回只读契约（或防御拷贝）
-- [ ] `ResolveTheme`/`RegisterTheme`/`RegisterLanguage` 对 nil 与 typed-nil 返回错误而非 panic
-- [ ] 回归测试：style 注入载荷不破出属性、调用方修改原主题不影响 Highlighter（含 race）、nil/typed-nil 返回 error
+- [x] `stringifyInlineStyle`/`parseInlineStyle` 对 property/value 校验或转义（至少禁 `"` `'` `<` `>`，与 `escapeHtmlAttr` 对齐）
+- [x] 主题不可变边界：`RegisterTheme`/`ResolveTheme`/`UpdateTheme` 深拷贝入参；`GetTheme`/`ListThemes` 返回只读契约（或防御拷贝）
+- [x] `ResolveTheme`/`RegisterTheme`/`RegisterLanguage` 对 nil 与 typed-nil 返回错误而非 panic
+- [x] 回归测试：style 注入载荷不破出属性、调用方修改原主题不影响 Highlighter（含 race）、nil/typed-nil 返回 error
 
 验证门禁：
-- [ ] `go test -race ./...` 全绿
-- [ ] 探针 P5 注入不再破出；V5/V6 nil 不再 panic
+- [x] `go test -race ./...` 全绿（注册/主题相关 5 轮 race 复验通过）
+- [x] 探针 P5 注入不再破出（`style-attr breakout: false`）；V5/V6 nil 返回 error 且不再 panic
 
-建议提交单元：`fix(security)` style 值校验 ／ `fix(theme)` 不可变边界 ／ `fix(api)` nil 校验 ／ `test` 注入 + 隔离 + nil 回归
+实现要点与契约变更：
+- theme 注册表改为「深拷贝快照（`themeRegistry`）+ 源指针身份表（`themeSources`）」：既隔离调用方后续修改，又保留批次 1/I1 的指针身份幂等与判重语义；`GetTheme`/`ListThemes`/`ResolveTheme` 一律返回防御拷贝；`ResolveScopeStyle(nil)` 返回空串不再 panic。
+- `stringifyInlineStyle` 对 property/value 走 `escapeHtmlAttr`（浏览器解码后 CSS 语义不变）。
+- core 新增 `isNilAdapter`（含 typed-nil），`RegisterLanguage(s)` 返回错误、`RegisterLanguagesAbsent` 跳过。
+- **契约变更**：`ResolveTheme(*HighlightTheme)` 不再返回同一指针；`GetTheme`/`ListThemes` 返回拷贝。已同步更新 `TestResolveTheme_Pointer` 与 `TestEnsureBuiltinsRegistered_RespectsCustomTheme`（改为按内容断言）。
+- **review 后 minor 1**：同指针重注册改为幂等空操作（`RegisterThemes`/`registerThemesAbsent` 均跳过写入，不刷新既有快照），与不可变目标一致；注释语义同步修正，并补 `TestRegisterTheme_SamePointerDoesNotRefreshSnapshot` 固化。
+- **review 后 minor 2**：根包三个新测试（evil-style / iso-theme / iso-race）补 `t.Cleanup` 恢复内置注册表基线，消除包级残留。
+
+实际提交单元：`fix(core)` 语言 nil 校验（`1b99bfc`）／ `fix(theme)` 不可变边界与 nil 校验（`b66184d`）／ `fix(highlighter)` style 值转义 + 根包注入/隔离/nil 回归（`cf7ba62`）。提交顺序按依赖排列（根包测试依赖 theme 快照语义，随注入修复同行）。
 
 ### 批次 4｜工程门禁与文档校准（P1）⬜
 
@@ -511,7 +519,7 @@ theme.RegisterTheme(&theme.HighlightTheme{
 |:---:|------|:---:|:---:|------|
 | 1 | H1+H4+I1 注册并发安全 | P0 | ✅ | `2a121b9` / `ac54ae4` |
 | 2 | H2+H3+H5+P2 资源治理 | P0/P1 | ✅ | `5222bbd` / `d157649` |
-| 3 | M1+M3+M2 主题边界 | P1/P2 | ⬜ | — |
+| 3 | M1+M3+M2 主题边界 | P1/P2 | ✅ | `1b99bfc` / `b66184d` / `cf7ba62` |
 | 4 | E1+M4 门禁与文档 | P1 | ⬜ | — |
 | 5 | C1+C2+C5+C3 规则正确性 | P2 | ⬜ | — |
 | 6 | W1+A1–A6+P1 健壮性清理 | P2/P3 | ⬜ | — |
