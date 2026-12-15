@@ -159,9 +159,11 @@ func stringifyInlineStyle(style core.TokenStyle) string {
 
 	var b strings.Builder
 	for _, property := range properties {
-		b.WriteString(property)
+		// property/value 原样拼入 style="..." 会形成属性注入面（M1）：
+		// 与 escapeHtmlAttr 对齐转义，浏览器解码后 CSS 语义不变
+		b.WriteString(escapeHtmlAttr(property))
 		b.WriteString(": ")
-		b.WriteString(style[property])
+		b.WriteString(escapeHtmlAttr(style[property]))
 		b.WriteString("; ")
 	}
 	result := b.String()

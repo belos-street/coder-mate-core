@@ -704,3 +704,100 @@ func TestOversizedCode_NotCached(t *testing.T) {
 		t.Errorf("oversized code must not be cached: len=%d bytes=%d", len(hl.cache), hl.cacheBytes)
 	}
 }
+
+// TestCodeToHtml_StyleValueInjectionEscaped 自定义主题 style 值不得破出 style 属性（M1）。
+func TestCodeToHtml_StyleValueInjectionEscaped(t *testing.T) {
+	t.Cleanup(func() { theme.ClearRegistry(); theme.RegisterBuiltInThemes() })
+	evil := &theme.HighlightTheme{
+		ID:           "evil-style",
+		DisplayName:  "evil",
+		DefaultStyle: `color: red" onclick="alert(1)`,
+		Styles:       theme.ThemeStyleMap{},
+	}
+	if err := theme.RegisterTheme(evil); err != nil {
+		t.Fatalf("register evil theme: %v", err)
+	}
+	hl := NewHighlighter(HighlighterOptions{Theme: "evil-style"})
+	html, err := hl.CodeToHtml("x", "javascript")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(html, `" onclick="alert(1)`) {
+		t.Error("style value must not break out of the style attribute")
+	}
+	if !strings.Contains(html, "&quot; onclick=&quot;alert(1)") {
+		t.Errorf("expected escaped style value, got %s", html)
+	}
+}
+
+// TestThemeMutationIsolation 调用方修改原主题不得影响 Highlighter 输出（M3）。
+func TestThemeMutationIsolation(t *testing.T) {
+	t.Cleanup(func() { theme.ClearRegistry(); theme.RegisterBuiltInThemes() })
+	src := &theme.HighlightTheme{
+		ID:           "iso-theme",
+		DefaultStyle: "color: #111111;",
+		Styles:       theme.ThemeStyleMap{"default": "color: #111111;"},
+	}
+	if err := theme.RegisterTheme(src); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	hl := NewHighlighter(HighlighterOptions{Theme: src})
+	before, err := hl.CodeToHtml("x", "javascript")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.DefaultStyle = "color: #999999;"
+	src.Styles["default"] = "color: #999999;"
+	after, err := hl.CodeToHtml("x", "javascript")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before != after {
+		t.Error("caller mutation of source theme must not affect highlighter output")
+	}
+}
+
+// TestThemeMutationIsolation_Race 并发修改原主题与高亮并行时不得产生数据竞争（M3）。
+func TestThemeMutationIsolation_Race(t *testing.T) {
+	t.Cleanup(func() { theme.ClearRegistry(); theme.RegisterBuiltInThemes() })
+	src := &theme.HighlightTheme{
+		ID:           "iso-race",
+		DefaultStyle: "color: #111111;",
+		Styles:       theme.ThemeStyleMap{"default": "color: #111111;"},
+	}
+	if err := theme.RegisterTheme(src); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	hl := NewHighlighter(HighlighterOptions{Theme: src})
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 500; i++ {
+			style := fmt.Sprintf("color: #%06d;", i)
+			src.DefaultStyle = style
+			src.Styles["default"] = style
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 500; i++ {
+			if _, err := hl.CodeToHtml("x", "javascript"); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	wg.Wait()
+}
+
+// TestUpdateTheme_TypedNilReturnsError typed-nil 主题须返回错误且不污染高亮器（M2）。
+func TestUpdateTheme_TypedNilReturnsError(t *testing.T) {
+	hl := NewHighlighter(HighlighterOptions{})
+	var nilTheme *theme.HighlightTheme
+	if err := hl.UpdateTheme(nilTheme); err == nil {
+		t.Fatal("expected error for typed-nil theme")
+	}
+	if _, err := hl.CodeToTokens("const x = 1;", "javascript"); err != nil {
+		t.Fatalf("highlighter should remain usable: %v", err)
+	}
+}
