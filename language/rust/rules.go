@@ -2,6 +2,7 @@ package rust
 
 import (
 	"regexp"
+	"strings"
 
 	"code-mate-core/core"
 )
@@ -17,7 +18,8 @@ var grammarRules = map[string][]core.GrammarRule{
 		{Regex: regexp.MustCompile(`^//.*`), Scope: ScopeCommentLineDS},
 		{Regex: regexp.MustCompile(`^/\*`), Scope: ScopeCommentBlock, PushState: GrammarStateCommentBlock},
 		{Regex: regexp.MustCompile(`^#\s*!\[[^\]\r\n]*\]|^#\s*\[[^\]\r\n]*\]`), Scope: ScopeMetaAttribute},
-		{Regex: regexp.MustCompile(`^r#*"`), Scope: ScopeStringRaw, PushState: GrammarStateStringRaw},
+		// 捕获 # 数量并随状态压栈，使结束规则只接受匹配数量的 "###（C5）
+		{Regex: regexp.MustCompile(`^r(#*)"`), Scope: ScopeStringRaw, PushState: GrammarStateStringRaw, PushStateParam: true},
 		{Regex: regexp.MustCompile(`^"`), Scope: ScopeStringDouble, PushState: GrammarStateStringDouble},
 		{Regex: regexp.MustCompile(`^'`), Scope: ScopeStringSingle, PushState: GrammarStateStringSingle},
 		{Regex: rustKeywordsDecl, Scope: ScopeKeywordDecl},
@@ -52,7 +54,18 @@ var grammarRules = map[string][]core.GrammarRule{
 		{Regex: regexp.MustCompile(`^.`), Scope: ScopeStringSingle},
 	},
 	GrammarStateStringRaw: {
-		{Regex: regexp.MustCompile(`^[\s\S]*?"#*`), Scope: ScopeStringRaw, PopState: true},
+		{
+			Scope:    ScopeStringRaw,
+			PopState: true,
+			DynamicMatch: func(code, hashes string) int {
+				end := `"` + hashes
+				idx := strings.Index(code, end)
+				if idx < 0 {
+					return 0
+				}
+				return idx + len(end)
+			},
+		},
 		{Regex: regexp.MustCompile(`^[\s\S]+`), Scope: ScopeStringRaw},
 	},
 }

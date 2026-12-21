@@ -2,6 +2,7 @@ package cpp
 
 import (
 	"regexp"
+	"strings"
 
 	"code-mate-core/core"
 )
@@ -25,7 +26,8 @@ var grammarRules = map[string][]core.GrammarRule{
 		{Regex: cppMacroRefDirective, Scope: ScopeDirective, PushState: GrammarStatePreprocessorMacroRef},
 		{Regex: cppOtherDirective, Scope: ScopeDirective},
 		{Regex: regexp.MustCompile(`^#[A-Za-z_][A-Za-z0-9_]*`), Scope: ScopePreprocessor},
-		{Regex: regexp.MustCompile(`^R"[^\s()\\\r\n]{0,16}\(`), Scope: ScopeStringRaw, PushState: GrammarStateStringRaw},
+		// 捕获分隔符并随状态压栈，使结束规则只接受匹配的 )delimiter"（C5）
+		{Regex: regexp.MustCompile(`^R"([^\s()\\\r\n]{0,16})\(`), Scope: ScopeStringRaw, PushState: GrammarStateStringRaw, PushStateParam: true},
 		{Regex: regexp.MustCompile(`^"`), Scope: ScopeStringDouble, PushState: GrammarStateStringDouble},
 		{Regex: regexp.MustCompile(`^'`), Scope: ScopeStringSingle, PushState: GrammarStateStringSingle},
 		{Regex: cppKeywordsDecl, Scope: ScopeKeywordDecl},
@@ -75,7 +77,18 @@ var grammarRules = map[string][]core.GrammarRule{
 		{Regex: regexp.MustCompile(`^.`), Scope: ScopeStringSingle},
 	},
 	GrammarStateStringRaw: {
-		{Regex: regexp.MustCompile(`^[\s\S]*?\)[^"\r\n\\]{0,16}"`), Scope: ScopeStringRaw, PopState: true},
+		{
+			Scope:    ScopeStringRaw,
+			PopState: true,
+			DynamicMatch: func(code, delimiter string) int {
+				end := ")" + delimiter + `"`
+				idx := strings.Index(code, end)
+				if idx < 0 {
+					return 0
+				}
+				return idx + len(end)
+			},
+		},
 		{Regex: regexp.MustCompile(`^[\s\S]+`), Scope: ScopeStringRaw},
 	},
 }

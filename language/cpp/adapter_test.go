@@ -166,6 +166,47 @@ func checkScopeExists(t *testing.T, tokens []core.Token, scope string) {
 	t.Errorf("expected token with scope %q not found", scope)
 }
 
+func TestParse_RawStringDelimiter(t *testing.T) {
+	t.Parallel()
+
+	// C5 回归：结束分隔符必须匹配开始分隔符，不得在错误的 )bar" 处提前结束
+	code := `auto s = R"foo(a)bar"b)foo";`
+	tokens := flatten(Language.Parse(code))
+	if !hasTokenTextScope(tokens, `a)bar"b)foo"`, ScopeStringRaw) {
+		t.Errorf("expected whole raw body a)bar\"b)foo\" as %s, got %+v", ScopeStringRaw, tokens)
+	}
+	if last := tokens[len(tokens)-1]; last.Text != ";" || last.Scope != ScopeOperator {
+		t.Errorf("expected trailing ';' as operator, got %+v", last)
+	}
+
+	// 多行原始字符串跨行保持 raw scope，结束后恢复普通代码
+	rows := Language.Parse("auto s = R\"(line1\nline2)\";\nint x = 1;")
+	if len(rows) < 3 {
+		t.Fatalf("expected at least 3 rows, got %d", len(rows))
+	}
+	if !hasTokenTextScope(rows[1], `line2)"`, ScopeStringRaw) {
+		t.Errorf("expected row1 'line2)\"' as raw token, got %+v", rows[1])
+	}
+	if first := rows[2][0]; first.Text != "int" || first.Scope != ScopeSupportBuiltin {
+		t.Errorf("expected row2 to resume normal code with 'int', got %+v", first)
+	}
+
+	// 未闭合的原始字符串：剩余内容整体保持 raw scope
+	unclosed := flatten(Language.Parse(`auto s = R"foo(no end)bar";`))
+	if last := unclosed[len(unclosed)-1]; last.Text != `no end)bar";` || last.Scope != ScopeStringRaw {
+		t.Errorf("expected unclosed raw string to consume rest as raw, got %+v", last)
+	}
+}
+
+func hasTokenTextScope(tokens []core.Token, text, scope string) bool {
+	for _, tok := range tokens {
+		if tok.Text == text && tok.Scope == scope {
+			return true
+		}
+	}
+	return false
+}
+
 // 多字节字符不得被字节级切碎（分词无损性）
 func TestParse_MultibyteLossless(t *testing.T) {
 	t.Parallel()

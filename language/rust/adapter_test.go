@@ -139,6 +139,41 @@ func checkScopeExists(t *testing.T, tokens []core.Token, scope string) {
 	t.Errorf("expected token with scope %q not found", scope)
 }
 
+func TestParse_RawStringDelimiter(t *testing.T) {
+	t.Parallel()
+
+	// C5 回归：r##"..."## 只能在同数量的 "## 处结束，不得在较短的 "# 处提前 pop
+	code := `let s = r##"a"#b"##;`
+	tokens := flatten(Language.Parse(code))
+	if !hasTokenTextScope(tokens, `a"#b"##`, ScopeStringRaw) {
+		t.Errorf("expected whole raw body a\"#b\"## as %s, got %+v", ScopeStringRaw, tokens)
+	}
+	if last := tokens[len(tokens)-1]; last.Text != ";" || last.Scope != ScopeOperator {
+		t.Errorf("expected trailing ';' as operator, got %+v", last)
+	}
+
+	// 无 # 的简单原始字符串
+	tokens = flatten(Language.Parse(`let s = r"a";`))
+	if !hasTokenTextScope(tokens, `a"`, ScopeStringRaw) {
+		t.Errorf("expected raw body a\" as %s, got %+v", ScopeStringRaw, tokens)
+	}
+
+	// 未闭合：剩余内容整体保持 raw scope
+	unclosed := flatten(Language.Parse(`let s = r##"open"#`))
+	if last := unclosed[len(unclosed)-1]; last.Text != `open"#` || last.Scope != ScopeStringRaw {
+		t.Errorf("expected unclosed raw string to consume rest as raw, got %+v", last)
+	}
+}
+
+func hasTokenTextScope(tokens []core.Token, text, scope string) bool {
+	for _, tok := range tokens {
+		if tok.Text == text && tok.Scope == scope {
+			return true
+		}
+	}
+	return false
+}
+
 // 多字节字符不得被字节级切碎（分词无损性）
 func TestParse_MultibyteLossless(t *testing.T) {
 	t.Parallel()
