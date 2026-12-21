@@ -3,6 +3,7 @@
 package main
 
 import (
+	"math"
 	"sync"
 	"syscall/js"
 
@@ -39,12 +40,41 @@ func main() {
 	select {}
 }
 
+// maxHighlighterID 是合法高亮器 id 的上界：wasm 的 int 为 32 位，id 为自增正整数。
+const maxHighlighterID = 1<<31 - 1
+
+// parseID 校验并解析高亮器 id：必须是 [1, maxHighlighterID] 内的整数。
+// syscall/js 的 Int() 对非 number 会 panic，因此必须先检查 Type 再用 Float 校验范围。
+func parseID(v js.Value) (int, bool) {
+	if v.Type() != js.TypeNumber {
+		return 0, false
+	}
+	f := v.Float()
+	if math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) || f < 1 || f > float64(maxHighlighterID) {
+		return 0, false
+	}
+	return int(f), true
+}
+
+func stringArg(v js.Value) (string, bool) {
+	if v.Type() != js.TypeString {
+		return "", false
+	}
+	return v.String(), true
+}
+
 func jsCoderMateHighlight(this js.Value, args []js.Value) interface{} {
 	if len(args) < 2 {
 		return errorResult("expected 2 arguments: code, lang")
 	}
-	code := args[0].String()
-	lang := args[1].String()
+	code, ok := stringArg(args[0])
+	if !ok {
+		return errorResult(`argument "code" must be a string`)
+	}
+	lang, ok := stringArg(args[1])
+	if !ok {
+		return errorResult(`argument "lang" must be a string`)
+	}
 
 	result, err := defaultHL.CodeToHtml(code, lang)
 	if err != nil {
@@ -57,14 +87,29 @@ func jsCreateHighlighter(this js.Value, args []js.Value) interface{} {
 	opts := codematecore.HighlighterOptions{}
 	if len(args) > 0 && !args[0].IsUndefined() && !args[0].IsNull() {
 		obj := args[0]
-		if themeVal := obj.Get("theme"); !themeVal.IsUndefined() {
-			opts.Theme = themeVal.String()
+		if obj.Type() != js.TypeObject {
+			return errorResult("options must be an object")
 		}
-		if preStyle := obj.Get("preStyle"); !preStyle.IsUndefined() {
-			opts.PreStyle = preStyle.String()
+		if v := obj.Get("theme"); !v.IsUndefined() && !v.IsNull() {
+			s, ok := stringArg(v)
+			if !ok {
+				return errorResult(`option "theme" must be a string`)
+			}
+			opts.Theme = s
 		}
-		if prefix := obj.Get("lineClassPrefix"); !prefix.IsUndefined() {
-			opts.LineClassPrefix = prefix.String()
+		if v := obj.Get("preStyle"); !v.IsUndefined() && !v.IsNull() {
+			s, ok := stringArg(v)
+			if !ok {
+				return errorResult(`option "preStyle" must be a string`)
+			}
+			opts.PreStyle = s
+		}
+		if v := obj.Get("lineClassPrefix"); !v.IsUndefined() && !v.IsNull() {
+			s, ok := stringArg(v)
+			if !ok {
+				return errorResult(`option "lineClassPrefix" must be a string`)
+			}
+			opts.LineClassPrefix = s
 		}
 	}
 
@@ -83,9 +128,18 @@ func jsHighlight(this js.Value, args []js.Value) interface{} {
 	if len(args) < 3 {
 		return errorResult("expected 3 arguments: id, code, lang")
 	}
-	id := args[0].Int()
-	code := args[1].String()
-	lang := args[2].String()
+	id, ok := parseID(args[0])
+	if !ok {
+		return errorResult(`argument "id" must be a positive integer`)
+	}
+	code, ok := stringArg(args[1])
+	if !ok {
+		return errorResult(`argument "code" must be a string`)
+	}
+	lang, ok := stringArg(args[2])
+	if !ok {
+		return errorResult(`argument "lang" must be a string`)
+	}
 
 	mu.Lock()
 	hl, ok := highlighters[id]
@@ -106,8 +160,14 @@ func jsUpdateTheme(this js.Value, args []js.Value) interface{} {
 	if len(args) < 2 {
 		return errorResult("expected 2 arguments: id, theme")
 	}
-	id := args[0].Int()
-	themeName := args[1].String()
+	id, ok := parseID(args[0])
+	if !ok {
+		return errorResult(`argument "id" must be a positive integer`)
+	}
+	themeName, ok := stringArg(args[1])
+	if !ok {
+		return errorResult(`argument "theme" must be a string`)
+	}
 
 	mu.Lock()
 	hl, ok := highlighters[id]
@@ -126,9 +186,12 @@ func jsUpdateTheme(this js.Value, args []js.Value) interface{} {
 
 func jsDispose(this js.Value, args []js.Value) interface{} {
 	if len(args) < 1 {
-		return nil
+		return errorResult("expected 1 argument: id")
 	}
-	id := args[0].Int()
+	id, ok := parseID(args[0])
+	if !ok {
+		return errorResult(`argument "id" must be a positive integer`)
+	}
 
 	mu.Lock()
 	delete(highlighters, id)
