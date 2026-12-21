@@ -38,6 +38,7 @@ code-mate-core/
 │       └── plans/            # 实现阶段计划
 ├── core/ language/ theme/ api.go  # Go 实现源码
 ├── cmd/wasm/                 # WASM 入口
+├── upgrade/                  # 后续迭代升级路线与低性价比取舍记录
 └── agents.md                 # 本文件 - 项目入口指南
 ```
 
@@ -65,6 +66,18 @@ code-mate-core/
 | [go-migration-requirements.md](.agents/docs/go-migration-requirements.md) | 需求索引文件（入口） |
 | [specs/](.agents/docs/specs/) | 详细规格文档（01-10），按 Phase 组织 |
 | [plans/](.agents/docs/plans/) | 实现阶段计划 |
+
+### `upgrade/` — 迭代升级路线
+
+记录当前版本之后值得继续迭代的升级项与低性价比/不建议做的项：
+
+| 文档 | 说明 |
+|------|------|
+| [upgrade/README.md](upgrade/README.md) | 升级索引、优先级定义与一页速览 |
+| [upgrade/roadmap.md](upgrade/roadmap.md) | 可继续迭代项（P1/P2/P3）的做法与验收 |
+| [upgrade/low-roi.md](upgrade/low-roi.md) | 性价比低或建议不做的项及替代方案 |
+
+准备做新功能/规则/性能升级前先阅读此目录，避免重复评估或做高成本低收益的事。
 
 ### `ts/` — TypeScript 参考实现（已移除）
 
