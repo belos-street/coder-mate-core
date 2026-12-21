@@ -1,6 +1,7 @@
 package codematecore
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -33,8 +34,9 @@ type goldenCase struct {
 }
 
 // knownDivergences：Go 相对 TS 参考实现的「已知分歧清单」（首跑 2026-10-09 全量归因）。
-// 清单内的 case 只断言分词无损性与行号一致性；清单外的任何逐 token 差异都是回归：
-// 要么修 Go，要么给出新的分歧理由并更新本清单。
+// 清单内的 case 在 TestGoldenConsistencyWithTSReference 中只断言无损性与行号一致性，
+// 并由 TestGoldenGoSelfSnapshot 固化 Go 自身 token 流以捕获后续回归；清单外的任何
+// 逐 token 差异都是回归：要么修 Go，要么给出新的分歧理由并更新本清单。
 //
 // 结构性根因说明：TS 规则大量使用 lookahead（如函数名 /^(...)\s*(?=\()/），
 // Go regexp（RE2）不支持 lookahead，等价改写必须吞掉分隔符，
@@ -185,6 +187,121 @@ func TestGoldenConsistencyWithTSReference(t *testing.T) {
 			}
 		})
 	}
+}
+
+// goSnapshotDir 保存 knownDivergences case 的 Go 侧自洽快照。
+// 这些 case 与 TS 参考实现的差异已记录在案（不再逐 token 比对 TS 基准），
+// 但 Go 实现自身的 token 边界/scope/行号回归必须在这里被抓到。
+// 更新快照：UPDATE_GOLDEN=1 go test -run TestGoldenGoSelfSnapshot .
+const goSnapshotDir = "testdata/golden-go"
+
+// TestGoldenGoSelfSnapshot 固化 knownDivergences case 的 Go 自身 token 流。
+func TestGoldenGoSelfSnapshot(t *testing.T) {
+	entries, err := filepath.Glob(filepath.Join("testdata/golden", "*.json"))
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("no golden files found in testdata/golden")
+	}
+	update := os.Getenv("UPDATE_GOLDEN") == "1"
+	if update {
+		if err := os.MkdirAll(goSnapshotDir, 0o755); err != nil {
+			t.Fatalf("create snapshot dir: %v", err)
+		}
+	}
+
+	fixtureKeys := make(map[string]bool, len(entries))
+	for _, file := range entries {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read golden: %v", err)
+		}
+		var gc goldenCase
+		if err := json.Unmarshal(data, &gc); err != nil {
+			t.Fatalf("unmarshal golden: %v", err)
+		}
+		key := gc.Lang + "-" + gc.Case
+		fixtureKeys[key] = true
+		reason, divergent := knownDivergences[key]
+		if !divergent {
+			continue
+		}
+
+		t.Run(key, func(t *testing.T) {
+			rows, err := language.Tokenize(gc.Code, gc.Lang)
+			if err != nil {
+				t.Fatalf("tokenize: %v", err)
+			}
+			snapPath := filepath.Join(goSnapshotDir, key+".json")
+			if update {
+				snap := goldenCase{Lang: gc.Lang, Case: gc.Case, Code: gc.Code, Tokens: goldenRows(rows)}
+				var buf bytes.Buffer
+				enc := json.NewEncoder(&buf)
+				enc.SetEscapeHTML(false)
+				enc.SetIndent("", "  ")
+				if err := enc.Encode(snap); err != nil {
+					t.Fatalf("encode snapshot: %v", err)
+				}
+				if err := os.WriteFile(snapPath, buf.Bytes(), 0o644); err != nil {
+					t.Fatalf("write snapshot: %v", err)
+				}
+				return
+			}
+
+			data, err := os.ReadFile(snapPath)
+			if err != nil {
+				t.Fatalf("missing Go self-snapshot %s (generate with UPDATE_GOLDEN=1 go test -run TestGoldenGoSelfSnapshot .): %v", snapPath, err)
+			}
+			var snap goldenCase
+			if err := json.Unmarshal(data, &snap); err != nil {
+				t.Fatalf("unmarshal snapshot: %v", err)
+			}
+			if snap.Code != gc.Code {
+				t.Fatalf("snapshot code differs from fixture code (regenerate with UPDATE_GOLDEN=1 go test -run TestGoldenGoSelfSnapshot .)")
+			}
+
+			got := flattenStream(rows)
+			want := flattenGolden(snap.Tokens)
+			if len(got) != len(want) {
+				t.Fatalf("known-divergent case (%s) changed Go token count: got %d, snapshot %d\nfirst diff:\n%s（如为有意变更，请更新快照：UPDATE_GOLDEN=1 go test -run TestGoldenGoSelfSnapshot .）", reason, len(got), len(want), diffSnippet(got, want))
+			}
+			for i := range got {
+				if got[i] != want[i] {
+					t.Errorf("known-divergent case (%s) token %d: got {text:%q scope:%q line:%d}, snapshot {text:%q scope:%q line:%d}\n%s（如为有意变更，请更新快照：UPDATE_GOLDEN=1 go test -run TestGoldenGoSelfSnapshot .）",
+						reason, i, got[i].Text, got[i].Scope, got[i].Line, want[i].Text, want[i].Scope, want[i].Line, diffSnippet(got, want))
+					return
+				}
+			}
+		})
+	}
+
+	// 完整性：分歧清单中的每一项都必须有 fixture，快照目录不得残留清单外的文件。
+	for key := range knownDivergences {
+		if !fixtureKeys[key] {
+			t.Errorf("knownDivergences entry %q has no matching golden fixture", key)
+		}
+	}
+	snapFiles, err := filepath.Glob(filepath.Join(goSnapshotDir, "*.json"))
+	if err != nil {
+		t.Fatalf("glob snapshots: %v", err)
+	}
+	for _, file := range snapFiles {
+		key := strings.TrimSuffix(filepath.Base(file), ".json")
+		if _, ok := knownDivergences[key]; !ok {
+			t.Errorf("stale Go self-snapshot %s: case is not in knownDivergences", file)
+		}
+	}
+}
+
+// goldenRows 把 token 流行转换为快照的按行嵌套格式。
+func goldenRows(rows core.TokenStream) [][]goldenToken {
+	out := make([][]goldenToken, 0, len(rows))
+	for _, row := range rows {
+		line := make([]goldenToken, 0, len(row))
+		for _, tok := range row {
+			line = append(line, goldenToken{Text: tok.Text, Scope: tok.Scope, Line: tok.Line})
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 // diffSnippet 输出首个差异点附近的上下文，便于定位
