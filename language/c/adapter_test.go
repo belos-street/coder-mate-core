@@ -120,6 +120,58 @@ func TestParse_LineTracking(t *testing.T) {
 	}
 }
 
+func TestParse_ComparisonNotAngleString(t *testing.T) {
+	t.Parallel()
+
+	// C2 回归：比较表达式不得被误判为尖括号字符串
+	code := "if (a < b && c > d) {}"
+	tokens := flatten(Language.Parse(code))
+	var joined strings.Builder
+	for _, tok := range tokens {
+		joined.WriteString(tok.Text)
+		if tok.Scope == ScopeStringAngle {
+			t.Errorf("comparison expression misclassified as angle string: %q", tok.Text)
+		}
+	}
+	if joined.String() != code {
+		t.Errorf("tokenization is lossy: got %q, want %q", joined.String(), code)
+	}
+	if !hasToken(tokens, "<", ScopeOperator) || !hasToken(tokens, ">", ScopeOperator) {
+		t.Errorf("expected '<' and '>' as operator tokens, got %+v", tokens)
+	}
+}
+
+func TestParse_IncludeAngleString(t *testing.T) {
+	t.Parallel()
+
+	tokens := flatten(Language.Parse("#include <stdio.h>"))
+	if !hasToken(tokens, "<stdio.h>", ScopeStringAngle) {
+		t.Errorf("expected <stdio.h> as string.quoted.angle.c, got %+v", tokens)
+	}
+
+	tokens = flatten(Language.Parse(`#include "local.h"`))
+	if !hasToken(tokens, `"local.h"`, ScopeStringDouble) {
+		t.Errorf("expected quoted include as string.quoted.double.c, got %+v", tokens)
+	}
+
+	// 非 include 指令上下文中的尖括号不应成为 angle 字符串
+	tokens = flatten(Language.Parse("#define X <stdio.h>"))
+	for _, tok := range tokens {
+		if tok.Scope == ScopeStringAngle {
+			t.Errorf("angle brackets outside #include classified as string: %q", tok.Text)
+		}
+	}
+}
+
+func hasToken(tokens []core.Token, text, scope string) bool {
+	for _, tok := range tokens {
+		if tok.Text == text && tok.Scope == scope {
+			return true
+		}
+	}
+	return false
+}
+
 func TestAdapter_ID(t *testing.T) {
 	t.Parallel()
 

@@ -1,17 +1,5 @@
 package c
 
-func ScopeExists(st string) bool {
-	switch st {
-	case ScopeCommentLine, ScopeCommentBlock, ScopePreprocessor, ScopeDirective,
-		ScopeKeywordControl, ScopeKeywordDeclaration, ScopeKeywordModifier,
-		ScopeSupportBuiltin, ScopeEntityType, ScopeEntityFunction, ScopeEntityMacro,
-		ScopeConstantBoolean, ScopeConstantNull, ScopeConstantNumeric,
-		ScopeStringAngle, ScopeStringDouble, ScopeStringSingle, ScopeOperator, ScopeDefault:
-		return true
-	}
-	return false
-}
-
 const (
 	ScopeCommentLine        = "comment.line.double-slash.c"
 	ScopeCommentBlock       = "comment.block.c"
@@ -35,8 +23,9 @@ const (
 )
 
 const (
-	GrammarStateGlobal       = "global"
-	GrammarStateCommentBlock = "comment-block"
-	GrammarStateStringDouble = "string-double"
-	GrammarStateStringSingle = "string-single"
+	GrammarStateGlobal              = "global"
+	GrammarStateCommentBlock        = "comment-block"
+	GrammarStateStringDouble        = "string-double"
+	GrammarStateStringSingle        = "string-single"
+	GrammarStatePreprocessorInclude = "preprocessor-include"
 )
