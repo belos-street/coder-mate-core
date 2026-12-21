@@ -32,3 +32,13 @@ jobs:
 
       - name: go test -race
         run: go test -race ./... -count=1
+
+      - name: wasm build
+        run: GOOS=js GOARCH=wasm go build -o /tmp/coder-mate.wasm ./cmd/wasm/
+
+      - name: coverage gate
+        run: |
+          go test ./... -count=1 -coverpkg=./... -coverprofile=coverage.out
+          total=$(go tool cover -func=coverage.out | tail -1 | awk '{print $3}' | tr -d '%')
+          echo "cross-package coverage: ${total}% (threshold: 85%)"
+          awk -v t="$total" 'BEGIN { if (t + 0 < 85) exit 1 }'
