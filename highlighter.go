@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"code-mate-core/core"
 	"code-mate-core/language"
@@ -70,9 +71,16 @@ func createCacheKey(langID, code string) string {
 	return langID + "\x00" + code
 }
 
-// escapeHtml 转义 HTML 文本。按 rune 遍历意味着非法 UTF-8 字节在 HTML
-// 输出中会被归一化为 U+FFFD（分词层仍按原字节无损保留，无损保证止于 token 流）。
+// htmlEscapeChars 是 escapeHtml 需要转义的字符集合（与下方 switch 保持一致）。
+const htmlEscapeChars = "&<>\"'\t"
+
+// escapeHtml 转义 HTML 文本。合法 UTF-8 且无需转义的文本原样返回（零分配）；
+// 按 rune 遍历意味着非法 UTF-8 字节在 HTML 输出中会被归一化为 U+FFFD
+// （分词层仍按原字节无损保留，无损保证止于 token 流）。
 func escapeHtml(text string) string {
+	if strings.IndexAny(text, htmlEscapeChars) == -1 && utf8.ValidString(text) {
+		return text
+	}
 	var b strings.Builder
 	b.Grow(len(text) + 16)
 	for _, r := range text {
