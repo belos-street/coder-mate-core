@@ -15,7 +15,7 @@ html, _ := hl.CodeToHtml(`const x: number = 42;`, "typescript")
 - **No external dependencies** — pure Go standard library
 - **Deterministic output** — same input always produces the same HTML
 - **Thread-safe** — a shared `Highlighter` can be used concurrently from multiple goroutines
-- **Golden-tested** — 51 token-stream fixtures verified against the TypeScript reference implementation
+- **Golden-tested** — 51 fixtures against the TypeScript reference: 23 strict token-by-token, 26 documented divergences with Go-side self-snapshots, 2 scope-mapping cases
 - **WASM support** — compile to WebAssembly for browser use
 - **Token caching** — avoids re-parsing repeated input
 - **Customizable** — per-call pre style, line class prefix, theme switching
@@ -152,35 +152,37 @@ The tokenizer uses a **finite state machine** with push/pop state stack. Each la
 
 ## Performance
 
-Benchmarked on **12th Gen Intel Core i7-12700** (Windows, Go 1.26.5):
+Benchmarked on **Apple M1 Max** (macOS, Go 1.26.1, `GOMAXPROCS=10`):
 
 ```
-BenchmarkParse_JavaScript-20           2,836    406,793 ns/op   102,509 B/op   1,401 allocs/op
-BenchmarkParse_Python-20               3,640    352,565 ns/op    75,586 B/op   1,093 allocs/op
-BenchmarkParse_MultiByte-20            4,050    302,313 ns/op    74,928 B/op   1,075 allocs/op
-BenchmarkCodeToHtml_SmallJS-20       214,309      4,978 ns/op     5,176 B/op     52 allocs/op
-BenchmarkCodeToHtml_Python-20         10,000    161,464 ns/op   138,878 B/op   1,117 allocs/op
-BenchmarkCodeToHtml_LargeJS-20         5,191    211,746 ns/op   182,627 B/op   1,429 allocs/op
-BenchmarkCodeToHtml_MultiByte-20       6,559    163,952 ns/op   137,984 B/op   1,087 allocs/op
-BenchmarkCodeToHtml_Parallel-20       14,452     85,661 ns/op   182,960 B/op   1,431 allocs/op
-BenchmarkCodeToHtml_CacheHit-20        5,164    220,985 ns/op   182,577 B/op   1,429 allocs/op
-BenchmarkParse_EmptyCode-20         61,157,091         22.7 ns/op       16 B/op      1 allocs/op
-BenchmarkParse_SingleChar-20         1,510,675        803.9 ns/op      303 B/op      8 allocs/op
-BenchmarkParse_ManyShortLines-20        68,078     17,472 ns/op     5,335 B/op     95 allocs/op
-BenchmarkUpdateTheme-20              12,128,991       101.8 ns/op       0 B/op      0 allocs/op
+BenchmarkParse_JavaScript-10           2,490    599,459 ns/op   101,548 B/op   1,401 allocs/op
+BenchmarkParse_Python-10               3,130    374,980 ns/op    75,854 B/op   1,093 allocs/op
+BenchmarkParse_MultiByte-10            3,398    347,294 ns/op    74,698 B/op   1,075 allocs/op
+BenchmarkCodeToHtml_SmallJS-10       234,507      5,088 ns/op     5,432 B/op      68 allocs/op
+BenchmarkCodeToHtml_Python-10          9,705    121,900 ns/op   145,695 B/op   1,541 allocs/op
+BenchmarkCodeToHtml_LargeJS-10         7,672    152,603 ns/op   191,303 B/op   1,973 allocs/op
+BenchmarkCodeToHtml_MultiByte-10      10,000    122,197 ns/op   144,591 B/op   1,501 allocs/op
+BenchmarkCodeToHtml_Parallel-10       12,312     94,910 ns/op   191,408 B/op   1,974 allocs/op
+BenchmarkCodeToHtml_CacheHit-10        7,533    153,693 ns/op   191,284 B/op   1,973 allocs/op
+BenchmarkParse_EmptyCode-10       59,310,760        20.13 ns/op       16 B/op       1 allocs/op
+BenchmarkParse_SingleChar-10       1,678,543       704.9 ns/op      302 B/op       8 allocs/op
+BenchmarkParse_ManyShortLines-10      63,789     18,523 ns/op    5,301 B/op      95 allocs/op
+BenchmarkUpdateTheme-10               57,448     20,752 ns/op   37,392 B/op      14 allocs/op
+BenchmarkUpdateTheme_WarmCache-10     75,799     15,792 ns/op   37,392 B/op      14 allocs/op
+BenchmarkCodeToHtml_Oversized-10          14  84,740,110 ns/op 38,693,641 B/op 411,127 allocs/op
 ```
 
-- **~0.4 ms** to parse and highlight a ~30-line JavaScript file
+- **~0.6 ms** to parse a ~30-line JavaScript file (~0.15 ms for the warm, cache-backed pipeline)
 - **~5 μs** for a small `const x = 1;`
-- **~23 ns** for empty input (near-zero overhead)
+- **~20 ns** for empty input (near-zero overhead)
 - **Multi-byte (CJK) input** handled without extra overhead — Chinese identifiers/comments/strings parse at the same cost as ASCII
-- **Concurrent access** on one shared `Highlighter`: ~86 μs/op across 20 threads (`-20` = GOMAXPROCS), safe without external locking
-- **Cache hit** matches the full pipeline cost — the cache avoids re-parsing, while token clone + re-render dominate
-- **Theme switching** is near-free (~100 ns, zero allocations)
+- **Concurrent access** on one shared `Highlighter`: ~95 μs/op across GOMAXPROCS threads (`-10` = GOMAXPROCS), safe without external locking
+- **Cache hit** avoids re-parsing, while per-call styling from cached base tokens and HTML rendering still dominate (~154 μs, roughly the warm pipeline cost)
+- **Theme switching** is O(1) with respect to cache size: ~16–21 μs and 37 KB / 14 allocs per op (two switches; the cost is deep-copying the theme snapshot)
 
 ### Go WASM vs JS Version
 
-Compared to the [JS version](https://github.com/belos-street/coder-mate-core-js) of the same engine (same CPU, same algorithm):
+Compared to the [JS version](https://github.com/belos-street/coder-mate-core-js) of the same engine (measured on the same machine — 12th Gen Intel Core i7-12700, Windows, Go 1.26.5 — same algorithm):
 
 | Metric | JS (Bun) | Go WASM | Speedup |
 |--------|----------|---------|---------|
@@ -188,7 +190,7 @@ Compared to the [JS version](https://github.com/belos-street/coder-mate-core-js)
 | Python ~120 lines (full pipeline) | 8.36 ms | ~0.84 ms | **~10x** |
 | Single small expression | ~0.05 ms | ~0.004 ms | **~12x** |
 
-The Go WASM build runs **10-15x faster** than the equivalent JS bundle for browser-side syntax highlighting, while producing identical token output.
+The Go WASM build runs **10-15x faster** than the equivalent JS bundle for browser-side syntax highlighting. Token output is verified against the TS reference by the golden suite: 23 fixtures match token-for-token, 26 are documented divergences guarded by Go-side self-snapshots, and 2 are scope-mapping cases (see `golden_test.go`).
 
 Run benchmarks yourself:
 
