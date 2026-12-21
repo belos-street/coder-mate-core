@@ -45,6 +45,12 @@
 4. 用 diff 工具逐行比较两个 JSON 输出，验证 `text`、`scope`、`line`、`col` 完全一致
 5. 对 HTML 输出，验证 `<pre><code>` 结构一致，每个 token 的 text 内容正确转义
 
+### Golden 基准与 Go 侧自洽快照
+
+- `testdata/golden/*.json` 由 TS 参考实现生成（生成脚本 `testdata/golden/dump.ts`，需外部 TS 仓库 + bun）：记录固定代码片段的 token 流（`t`/`s`/`l`）。`TestGoldenConsistencyWithTSReference` 对严格 case 逐 token 比对；`scopeOnlyDivergences` 做映射后严格比对；`knownDivergences` 只断言无损与行号单调。
+- `testdata/golden-go/*.json` 是 `knownDivergences` case 的 Go 侧自洽快照，由 `TestGoldenGoSelfSnapshot` 逐 token（text/scope/line）比对，用于捕获 Go 自身分词回归。
+- 更新 Go 侧快照：`UPDATE_GOLDEN=1 go test -run TestGoldenGoSelfSnapshot .`
+
 ### 验证片段选取原则
 
 - 单行代码
