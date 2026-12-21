@@ -455,24 +455,29 @@ theme.RegisterTheme(&theme.HighlightTheme{
 
 实际提交单元：`fix(core)` 语言 nil 校验（`1b99bfc`）／ `fix(theme)` 不可变边界与 nil 校验（`b66184d`）／ `fix(highlighter)` style 值转义 + 根包注入/隔离/nil 回归（`cf7ba62`）。提交顺序按依赖排列（根包测试依赖 theme 快照语义，随注入修复同行）。
 
-### 批次 4｜工程门禁与文档校准（P1）⬜
+### 批次 4｜工程门禁与文档校准（P1）✅
 
-对应：**E1、M4**（含 README 两处漂移） ｜ 依赖：无强依赖（建议在批次 5 前落地快照基建）
+对应：**E1、M4**（含 README 两处漂移） ｜ 依赖：无强依赖（建议在批次 5 前落地快照基建） ｜ 完成提交：`8dab714`（ci）、`20a2e23`（docs）、`cebabc2`（test golden）
 目标：WASM 纳入 CI、一致性宣称与实现对齐、分歧 case 受控。
 
 任务：
-- [ ] CI 增加 `GOOS=js GOARCH=wasm go build ./cmd/wasm/` 门禁
-- [ ] README 修正「51 fixtures verified」为分层口径（23 严格 + 26 分歧无损 + 2 scope 映射）
-- [ ] README 修正「producing identical token output」（`README.md:191`）与 28 分歧 case 的冲突
-- [ ] README 性能口径刷新（批次 2 引起）：UpdateTheme 空/满缓存 ns 与 allocs（现 ~323/170 ns、4 allocs，非「~100 ns、zero allocations」）、cache hit/parallel 新数值、移除「token clone」表述
-- [ ] 为 `knownDivergences` case 建立 Go 侧自洽快照基准（固化 Go 自身 token 流，抓后续回归）
-- [ ] （可选）CI 覆盖率门禁，阈值防止把口径变化误当回归
+- [x] CI 增加 `GOOS=js GOARCH=wasm go build ./cmd/wasm/` 门禁
+- [x] README 修正「51 fixtures verified」为分层口径（23 严格 + 26 分歧无损 + 2 scope 映射）
+- [x] README 修正「producing identical token output」（`README.md:191`）与 28 分歧 case 的冲突
+- [x] README 性能口径刷新（批次 2 引起）：UpdateTheme 空/满缓存 ns 与 allocs（现 ~323/170 ns、4 allocs，非「~100 ns、zero allocations」）、cache hit/parallel 新数值、移除「token clone」表述
+- [x] 为 `knownDivergences` case 建立 Go 侧自洽快照基准（固化 Go 自身 token 流，抓后续回归）
+- [x] （可选）CI 覆盖率门禁，阈值防止把口径变化误当回归
 
 验证门禁：
-- [ ] CI 全绿含 WASM 构建
-- [ ] golden 自洽快照稳定、严格 case 无回归
+- [x] CI 全绿含 WASM 构建（本地等价执行全绿：gofmt / vet / test / race / WASM 构建 / 覆盖率 93.6% ≥ 85%；远程 Actions 待推送后生效）
+- [x] golden 自洽快照稳定、严格 case 无回归
 
-建议提交单元：`ci` WASM 门禁 ／ `docs` README 校准 ／ `test(golden)` Go 侧自洽快照
+实现要点：
+- CI 新增 `wasm build` 与 `coverage gate`（`-coverpkg=./...` 跨包口径，阈值 85%，当前 93.6%，避免包内口径假象误报）。
+- README 性能块改为 Apple M1 Max（macOS，Go 1.26.1，GOMAXPROCS=10）实测并补充 `UpdateTheme_WarmCache` / `CodeToHtml_Oversized`；**注意批次 3 深拷贝主题快照后 UpdateTheme 实测为 ~20.8 µs / 15.8 µs、37,392 B、14 allocs/op（两次切换），仍 O(1) 不随缓存规模增长**，批次 2 记录的 ~323/170 ns、4 allocs 已过期，以新实测为准。JS vs Go WASM 对比表保留原 i7-12700 / Windows / Go 1.26.5 环境说明，避免与基准块混淆。
+- Go 侧自洽快照存于 `testdata/golden-go/<lang>-<case>.json`（26 份，复用 `goldenCase` 结构）；`TestGoldenGoSelfSnapshot` 严格比对 text/scope/line，并校验快照 code 与 fixture 一致、`knownDivergences`/fixture/快照三者双向完整（无缺失、无残留）。重新生成：`UPDATE_GOLDEN=1 go test -run TestGoldenGoSelfSnapshot .`。已用注入 scope 的临时篡改验证失败路径（CI 能抓到回归）。
+
+实际提交单元：`ci` WASM + 覆盖率门禁（`8dab714`）／ `docs` README 一致性与性能校准（`20a2e23`）／ `test(golden)` Go 侧自洽快照（`cebabc2`）。
 
 ### 批次 5｜语言规则正确性（P2）⬜
 
@@ -520,7 +525,7 @@ theme.RegisterTheme(&theme.HighlightTheme{
 | 1 | H1+H4+I1 注册并发安全 | P0 | ✅ | `2a121b9` / `ac54ae4` |
 | 2 | H2+H3+H5+P2 资源治理 | P0/P1 | ✅ | `5222bbd` / `d157649` |
 | 3 | M1+M3+M2 主题边界 | P1/P2 | ✅ | `1b99bfc` / `b66184d` / `cf7ba62` |
-| 4 | E1+M4 门禁与文档 | P1 | ⬜ | — |
+| 4 | E1+M4 门禁与文档 | P1 | ✅ | `8dab714` / `20a2e23` / `cebabc2` |
 | 5 | C1+C2+C5+C3 规则正确性 | P2 | ⬜ | — |
 | 6 | W1+A1–A6+P1 健壮性清理 | P2/P3 | ⬜ | — |
 
