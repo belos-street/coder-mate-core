@@ -35,8 +35,19 @@ func PopState(ctx *ParserContext) (*ParserContext, error) {
 	return &newCtx, nil
 }
 
+// stateParamSep 分隔状态名与动态参数（仅内部编码，CurrentState 只暴露状态名）。
+const stateParamSep = "\x00"
+
+func splitStateParam(state string) (base, param string) {
+	if i := strings.IndexByte(state, 0); i >= 0 {
+		return state[:i], state[i+1:]
+	}
+	return state, ""
+}
+
 func CurrentState(ctx *ParserContext) string {
-	return ctx.StateStack[len(ctx.StateStack)-1]
+	base, _ := splitStateParam(ctx.StateStack[len(ctx.StateStack)-1])
+	return base
 }
 
 func SplitTokenByLineBreak(text, tokenScope, fallbackScope string, startLine, startCol int) []Token {
@@ -116,17 +127,30 @@ func MatchToken(code string, ctx *ParserContext, spec *TokenizerSpec) (*Token, *
 		return nil, ctx
 	}
 
-	currentState := CurrentState(ctx)
-	rules, ok := spec.Rules[currentState]
+	baseState, param := splitStateParam(ctx.StateStack[len(ctx.StateStack)-1])
+	rules, ok := spec.Rules[baseState]
 
 	if ok {
-		for _, rule := range rules {
-			match := rule.Regex.FindStringIndex(code)
-			if match == nil || match[0] != 0 {
-				continue
+		for i := range rules {
+			rule := &rules[i]
+			var matchedText string
+			if rule.DynamicMatch != nil {
+				n := rule.DynamicMatch(code, param)
+				if n <= 0 {
+					continue
+				}
+				matchedText = code[:n]
+			} else {
+				if rule.Regex == nil {
+					continue
+				}
+				match := rule.Regex.FindStringIndex(code)
+				if match == nil || match[0] != 0 {
+					continue
+				}
+				matchedText = code[:match[1]]
 			}
 
-			matchedText := code[:match[1]]
 			token := Token{
 				Text:  matchedText,
 				Scope: rule.Scope,
@@ -137,7 +161,13 @@ func MatchToken(code string, ctx *ParserContext, spec *TokenizerSpec) (*Token, *
 
 			newCtx := *ctx
 			if rule.PushState != "" {
-				newCtx = *PushState(&newCtx, rule.PushState)
+				state := rule.PushState
+				if rule.PushStateParam && rule.Regex != nil {
+					if sub := rule.Regex.FindStringSubmatch(matchedText); len(sub) > 1 && sub[1] != "" {
+						state += stateParamSep + sub[1]
+					}
+				}
+				newCtx = *PushState(&newCtx, state)
 			}
 			if rule.PopState {
 				// 与 TS 版对齐：栈底 pop 静默忽略（PopState 返回错误时不回退）
@@ -156,8 +186,9 @@ func MatchToken(code string, ctx *ParserContext, spec *TokenizerSpec) (*Token, *
 
 // matchFallbackToken 当前状态无规则命中时的兜底：按单个 rune 消费，
 // 保证多字节字符（CJK、emoji 等）不会被按字节切碎。code 须非空。
-// Text 取原始字节切片（code[:size]）：非法 UTF-8 字节按原字节保留而非
-// 替换成 U+FFFD，保证分词完全无损。
+// Text 取原始字节切片（code[:size]）：非法 UTF-8 字节按原字节保留，
+// 保证**分词层**无损；HTML 渲染层（escapeHtml）按 rune 解码，会把非法
+// UTF-8 字节归一化为 U+FFFD，无损保证止于 token 流。
 func matchFallbackToken(code string, ctx *ParserContext, spec *TokenizerSpec) (*Token, *ParserContext) {
 	_, size := utf8.DecodeRuneInString(code)
 	token := Token{

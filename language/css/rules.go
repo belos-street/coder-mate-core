@@ -40,7 +40,7 @@ var grammarRules = map[string][]core.GrammarRule{
 		{Regex: regexp.MustCompile(`^@[A-Za-z-]+\b`), Scope: ScopeKeywordAtRule},
 		{Regex: regexp.MustCompile(`(?i)^!important\b`), Scope: ScopeKeywordImportant},
 		{Regex: regexp.MustCompile(`^--[A-Za-z_][A-Za-z0-9_-]*\s*:`), Scope: ScopeCustomProperty},
-		{Regex: regexp.MustCompile(`^-?[A-Za-z_][A-Za-z0-9_-]*\s*:`), Scope: ScopeSupportPropertyName, Skip: false},
+		{Regex: regexp.MustCompile(`^-?[A-Za-z_][A-Za-z0-9_-]*\s*:`), Scope: ScopeSupportPropertyName},
 		{Regex: regexp.MustCompile(`^:`), Scope: ScopeSeparatorKV},
 		{Regex: regexp.MustCompile(`^;`), Scope: ScopeTerminatorRule},
 		{Regex: regexp.MustCompile(`^#[0-9A-Fa-f]{3,8}\b`), Scope: ScopeConstantColorHex},

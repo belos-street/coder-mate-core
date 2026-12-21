@@ -19,7 +19,15 @@ type GrammarRule struct {
 	Scope     string
 	PushState string
 	PopState  bool
-	Skip      bool
+
+	// PushStateParam 配合 Regex 与 PushState 使用：为 true 时取 Regex 的第 1 个捕获组
+	// 作为参数，随 PushState 一起压栈（内部编码为 state + "\x00" + param），
+	// 供该状态的 DynamicMatch 规则读取（如原始字符串的结束分隔符必须回指开始分隔符）。
+	PushStateParam bool
+
+	// DynamicMatch 可选：替代 Regex 的自定义匹配器，用于 RE2 无法表达的动态匹配。
+	// param 为当前状态携带的参数（来自 PushStateParam）；返回匹配的字节数，0 表示不匹配。
+	DynamicMatch func(code, param string) int
 }
 
 type ParserContext struct {

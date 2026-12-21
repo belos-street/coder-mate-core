@@ -270,6 +270,60 @@ func TestMatchToken_PopState(t *testing.T) {
 	}
 }
 
+func TestMatchToken_DynamicMatchPayloadState(t *testing.T) {
+	spec := &TokenizerSpec{
+		InitialState:  "global",
+		FallbackScope: "default",
+		Rules: map[string][]GrammarRule{
+			"global": {
+				{Regex: regexp.MustCompile(`^R"([a-z]+)\(`), Scope: "raw.start", PushState: "raw", PushStateParam: true},
+			},
+			"raw": {
+				{
+					Scope:    "raw.body",
+					PopState: true,
+					DynamicMatch: func(code, delimiter string) int {
+						end := ")" + delimiter + `"`
+						idx := strings.Index(code, end)
+						if idx < 0 {
+							return 0
+						}
+						return idx + len(end)
+					},
+				},
+				{Regex: regexp.MustCompile(`^[\s\S]+`), Scope: "raw.body"},
+			},
+		},
+	}
+
+	ctx := NewParserContext("global")
+	tok, ctx := MatchToken(`R"foo(a)bar"b)foo"`, ctx, spec)
+	if tok == nil || tok.Text != `R"foo(` || tok.Scope != "raw.start" {
+		t.Fatalf("start token = %+v, want R\"foo( / raw.start", tok)
+	}
+	if CurrentState(ctx) != "raw" {
+		t.Fatalf("state after start = %q, want 'raw'", CurrentState(ctx))
+	}
+
+	// 未匹配到结束分隔符：DynamicMatch 返回 0，落到兜底内容规则且不 pop
+	partial, stuckCtx := MatchToken(`a)bar"b`, ctx, spec)
+	if partial == nil || partial.Text != `a)bar"b` || partial.Scope != "raw.body" {
+		t.Fatalf("partial token = %+v, want whole remaining text as raw.body", partial)
+	}
+	if CurrentState(stuckCtx) != "raw" {
+		t.Fatalf("state after unclosed body = %q, want 'raw'", CurrentState(stuckCtx))
+	}
+
+	// 只有匹配开始分隔符 ")foo\" 才结束并 pop 回 global
+	body, endCtx := MatchToken(`a)bar"b)foo"`, ctx, spec)
+	if body == nil || body.Text != `a)bar"b)foo"` || body.Scope != "raw.body" {
+		t.Fatalf("body token = %+v, want a)bar\"b)foo\" / raw.body", body)
+	}
+	if CurrentState(endCtx) != "global" {
+		t.Fatalf("state after matching end = %q, want 'global'", CurrentState(endCtx))
+	}
+}
+
 func TestMatchToken_EmptyCode(t *testing.T) {
 	spec := &TokenizerSpec{
 		InitialState:  "global",
@@ -778,7 +832,7 @@ func TestMatchToken_FallbackInvalidUTF8(t *testing.T) {
 	if token == nil {
 		t.Fatal("expected fallback token, got nil")
 	}
-	// 非法字节按原字节保留（不替换成 U+FFFD），分词完全无损
+	// token 层按原字节保留（不替换成 U+FFFD）；HTML 渲染层才归一化为 U+FFFD
 	if token.Text != "\xff" {
 		t.Errorf("expected raw byte preserved, got %q", token.Text)
 	}
