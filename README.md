@@ -1,5 +1,7 @@
 # CodeMate Core
 
+English | [简体中文](README.zh-CN.md)
+
 A fast, zero-dependency syntax highlighting engine for Go — 17 languages, 10 themes, and an FSM-based tokenizer. Runs as a native Go library or compiled to WASM for the browser.
 
 ```go
@@ -16,8 +18,8 @@ html, _ := hl.CodeToHtml(`const x: number = 42;`, "typescript")
 - **Deterministic output** — same input always produces the same HTML
 - **Thread-safe** — a shared `Highlighter` can be used concurrently from multiple goroutines
 - **Golden-tested** — 51 fixtures against the TypeScript reference: 23 strict token-by-token, 26 documented divergences with Go-side self-snapshots, 2 scope-mapping cases
-- **WASM support** — compile to WebAssembly for browser use
-- **Token caching** — avoids re-parsing repeated input
+- **WASM support** — compile to WebAssembly for browser use, with TypeScript declarations
+- **Bounded token caching** — 1024 entries / 4 MB code-byte LRU budget, storing base tokens only
 - **Customizable** — per-call pre style, line class prefix, theme switching
 
 ## Usage
@@ -87,6 +89,8 @@ GOOS=js GOARCH=wasm go build -o coder-mate.wasm ./cmd/wasm/
 </script>
 ```
 
+> `wasm_exec.js` ships with the Go toolchain: copy it from `$(go env GOROOT)/lib/wasm/wasm_exec.js` (Go 1.24+) or `$(go env GOROOT)/misc/wasm/wasm_exec.js` (Go 1.23). TypeScript declarations for the JS API live in [cmd/wasm/coder-mate.d.ts](cmd/wasm/coder-mate.d.ts).
+
 ### WASM JS API Reference
 
 | Function | Description |
@@ -100,6 +104,8 @@ GOOS=js GOARCH=wasm go build -o coder-mate.wasm ./cmd/wasm/
 | `coderMate.getLanguages()` | List available languages |
 
 Options for `createHighlighter`: `theme` (string), `preStyle` (string), `lineClassPrefix` (string).
+
+All exported functions validate argument count, JS types, highlighter IDs, and option types. Invalid input returns `{ error }` instead of throwing.
 
 ## Supported Languages
 
@@ -126,7 +132,7 @@ Options for `createHighlighter`: `theme` (string), `preStyle` (string), `lineCla
 ## Themes
 
 | ID | Display Name |
-|----|-------------|
+|----|--------------|
 | `dark-plus` | Dark+ (default) |
 | `github-light` | GitHub Light |
 | `dracula` | Dracula |
@@ -155,30 +161,31 @@ The tokenizer uses a **finite state machine** with push/pop state stack. Each la
 Benchmarked on **Apple M1 Max** (macOS, Go 1.26.1, `GOMAXPROCS=10`):
 
 ```
-BenchmarkParse_JavaScript-10           2,490    599,459 ns/op   101,548 B/op   1,401 allocs/op
-BenchmarkParse_Python-10               3,130    374,980 ns/op    75,854 B/op   1,093 allocs/op
-BenchmarkParse_MultiByte-10            3,398    347,294 ns/op    74,698 B/op   1,075 allocs/op
-BenchmarkCodeToHtml_SmallJS-10       234,507      5,088 ns/op     5,432 B/op      68 allocs/op
-BenchmarkCodeToHtml_Python-10          9,705    121,900 ns/op   145,695 B/op   1,541 allocs/op
-BenchmarkCodeToHtml_LargeJS-10         7,672    152,603 ns/op   191,303 B/op   1,973 allocs/op
-BenchmarkCodeToHtml_MultiByte-10      10,000    122,197 ns/op   144,591 B/op   1,501 allocs/op
-BenchmarkCodeToHtml_Parallel-10       12,312     94,910 ns/op   191,408 B/op   1,974 allocs/op
-BenchmarkCodeToHtml_CacheHit-10        7,533    153,693 ns/op   191,284 B/op   1,973 allocs/op
-BenchmarkParse_EmptyCode-10       59,310,760        20.13 ns/op       16 B/op       1 allocs/op
-BenchmarkParse_SingleChar-10       1,678,543       704.9 ns/op      302 B/op       8 allocs/op
-BenchmarkParse_ManyShortLines-10      63,789     18,523 ns/op    5,301 B/op      95 allocs/op
-BenchmarkUpdateTheme-10               57,448     20,752 ns/op   37,392 B/op      14 allocs/op
-BenchmarkUpdateTheme_WarmCache-10     75,799     15,792 ns/op   37,392 B/op      14 allocs/op
-BenchmarkCodeToHtml_Oversized-10          14  84,740,110 ns/op 38,693,641 B/op 411,127 allocs/op
+BenchmarkParse_JavaScript-10           2,526    448,236 ns/op    67,080 B/op     534 allocs/op
+BenchmarkParse_Python-10               3,463    351,939 ns/op    50,845 B/op     500 allocs/op
+BenchmarkParse_MultiByte-10            3,738    320,949 ns/op    46,554 B/op     370 allocs/op
+BenchmarkCodeToHtml_SmallJS-10       238,407      5,003 ns/op     5,240 B/op      60 allocs/op
+BenchmarkCodeToHtml_Python-10         10,000    118,719 ns/op   140,772 B/op   1,340 allocs/op
+BenchmarkCodeToHtml_LargeJS-10         8,347    150,090 ns/op   185,433 B/op   1,730 allocs/op
+BenchmarkCodeToHtml_MultiByte-10      10,000    112,923 ns/op   139,667 B/op   1,300 allocs/op
+BenchmarkCodeToHtml_Parallel-10       13,041     91,427 ns/op   185,508 B/op   1,730 allocs/op
+BenchmarkCodeToHtml_CacheHit-10        7,843    151,685 ns/op   185,420 B/op   1,730 allocs/op
+BenchmarkParse_EmptyCode-10       358,126,905        3.35 ns/op        0 B/op        0 allocs/op
+BenchmarkParse_SingleChar-10       1,921,566       642.5 ns/op      236 B/op        6 allocs/op
+BenchmarkParse_ManyShortLines-10      72,082     16,786 ns/op    3,910 B/op       56 allocs/op
+BenchmarkUpdateTheme-10               56,407     21,432 ns/op   37,392 B/op       14 allocs/op
+BenchmarkUpdateTheme_WarmCache-10     75,597     15,487 ns/op   37,392 B/op       14 allocs/op
+BenchmarkCodeToHtml_Oversized-10          15  77,382,253 ns/op 33,731,716 B/op 273,031 allocs/op
 ```
 
-- **~0.6 ms** to parse a ~30-line JavaScript file (~0.15 ms for the warm, cache-backed pipeline)
+- **~0.45 ms** to parse a ~30-line JavaScript file (~0.15 ms for the warm, cache-backed pipeline)
 - **~5 μs** for a small `const x = 1;`
-- **~20 ns** for empty input (near-zero overhead)
+- **~3 ns** for empty input (zero allocations)
 - **Multi-byte (CJK) input** handled without extra overhead — Chinese identifiers/comments/strings parse at the same cost as ASCII
-- **Concurrent access** on one shared `Highlighter`: ~95 μs/op across GOMAXPROCS threads (`-10` = GOMAXPROCS), safe without external locking
-- **Cache hit** avoids re-parsing, while per-call styling from cached base tokens and HTML rendering still dominate (~154 μs, roughly the warm pipeline cost)
-- **Theme switching** is O(1) with respect to cache size: ~16–21 μs and 37 KB / 14 allocs per op (two switches; the cost is deep-copying the theme snapshot)
+- **Concurrent access** on one shared `Highlighter`: ~91 μs/op across GOMAXPROCS threads (`-10` = GOMAXPROCS), safe without external locking
+- **Cache hit** avoids re-parsing, while per-call styling from cached base tokens and HTML rendering still dominate (~152 μs, roughly the warm pipeline cost)
+- **Theme switching** is O(1) with respect to cache size: ~15–21 μs and 37 KB / 14 allocs per op (two switches; the cost is deep-copying the theme snapshot)
+- **Bounded cache** — code-byte LRU budget (4 MB) plus entry cap (1024), base tokens only; worst-case heap is calibrated in `benchmark/`
 
 ### Go WASM vs JS Version
 
@@ -203,6 +210,12 @@ git clone https://github.com/belos-street/coder-mate-core-js
 cd coder-mate-core-js && bun install
 bun run bench:js-language
 ```
+
+## Behavior Notes
+
+- **Invalid UTF-8** — tokenization is lossless at the token-stream level (raw bytes are preserved); HTML rendering decodes runes and normalizes invalid bytes to U+FFFD.
+- **Theme isolation** — `GetTheme` / `ListThemes` / `ResolveTheme` return defensive copies; mutating a returned theme does not affect registered or active themes.
+- **Strict WASM boundary** — invalid JS argument types, ids, and options return `{ error }`; they never panic the WASM instance.
 
 ## Related Projects
 
