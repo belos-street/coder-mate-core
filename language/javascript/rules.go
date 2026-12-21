@@ -243,8 +243,11 @@ var grammarRules = map[string][]core.GrammarRule{
 			Scope: ScopeOperator,
 		},
 		{
-			Regex: regexp.MustCompile(`^\{`),
-			Scope: ScopeOperator,
+			// 内层花括号压入同一插值状态，使 `}` 只在花括号深度归零时 pop，
+			// 避免 `${ {a: 1}.a }` 在内层 `}` 处提前结束插值（C1）
+			Regex:     regexp.MustCompile(`^\{`),
+			Scope:     ScopeOperator,
+			PushState: StateTemplateInterpolation,
 		},
 		{
 			Regex: regexp.MustCompile(`^.`),

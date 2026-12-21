@@ -460,6 +460,34 @@ func TestParse_TemplateInterpolation(t *testing.T) {
 	}
 }
 
+func TestParse_TemplateInterpolationNestedBraces(t *testing.T) {
+	t.Parallel()
+
+	// C1 回归：内层 `}` 不得提前结束插值，`.a` 必须仍按普通代码分词
+	code := "const s = `${ {a: 1}.a }`;"
+	stream := Language.Parse(code)
+
+	var joined strings.Builder
+	for _, row := range stream {
+		for _, tok := range row {
+			joined.WriteString(tok.Text)
+		}
+	}
+	if joined.String() != code {
+		t.Fatalf("tokenization is lossy: got %q, want %q", joined.String(), code)
+	}
+	if got := countTokensByScope(stream, ScopeTemplateExpression); got != 3 {
+		t.Errorf("expected 3 template expression tokens (${, inner }, outer }), got %d", got)
+	}
+	if got := countTokensByScope(stream, ScopeStringBacktick); got != 2 {
+		t.Errorf("expected 2 backtick tokens (open/close only), got %d", got)
+	}
+	dot := findTokenByText(t, stream, ".")
+	if dot.Scope != ScopeOperator {
+		t.Errorf("expected '.' in interpolation to keep scope %q, got %q", ScopeOperator, dot.Scope)
+	}
+}
+
 func TestParse_MultiLineCode(t *testing.T) {
 	t.Parallel()
 
