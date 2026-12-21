@@ -22,7 +22,7 @@ const (
 	maxCacheableCodeLen = 64 * 1024
 	// maxCacheBytes 缓存代码字节预算：按 len(code) 记账，超限从 LRU 队尾逐出。
 	// 注意这是代码字节预算而非精确堆上界——token/style map 会放大堆占用，
-	// 阈值由 worst-case 内存 benchmark 校准（见 REVIEW.md 批次 2）。
+	// 阈值由 worst-case 内存 benchmark 校准（见 benchmark/）。
 	maxCacheBytes = 4 * 1024 * 1024
 )
 
@@ -78,7 +78,7 @@ const htmlEscapeChars = "&<>\"'\t"
 // 按 rune 遍历意味着非法 UTF-8 字节在 HTML 输出中会被归一化为 U+FFFD
 // （分词层仍按原字节无损保留，无损保证止于 token 流）。
 func escapeHtml(text string) string {
-	if strings.IndexAny(text, htmlEscapeChars) == -1 && utf8.ValidString(text) {
+	if !strings.ContainsAny(text, htmlEscapeChars) && utf8.ValidString(text) {
 		return text
 	}
 	var b strings.Builder
