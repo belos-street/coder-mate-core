@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"code-mate-core/core"
+	"github.com/belos-street/coder-mate-core/core"
 )
 
 var rustKeywordsDecl = regexp.MustCompile(`^(fn|let|const|static|struct|enum|trait|impl|type|mod|use|crate|extern)\b`)

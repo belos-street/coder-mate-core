@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"code-mate-core/core"
+	"github.com/belos-street/coder-mate-core/core"
 )
 
 func TestParse_BasicScript(t *testing.T) {

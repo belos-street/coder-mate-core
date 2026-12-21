@@ -3,7 +3,7 @@ package c
 import (
 	"regexp"
 
-	"code-mate-core/core"
+	"github.com/belos-street/coder-mate-core/core"
 )
 
 var keywordsDeclaration = regexp.MustCompile(`^(typedef|struct|union|enum)\b`)

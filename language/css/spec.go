@@ -1,6 +1,6 @@
 package css
 
-import "code-mate-core/core"
+import "github.com/belos-street/coder-mate-core/core"
 
 var spec = core.TokenizerSpec{
 	InitialState:  GrammarStateGlobal,

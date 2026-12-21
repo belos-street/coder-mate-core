@@ -8,9 +8,9 @@ package codematecore
 import (
 	"container/list"
 
-	"code-mate-core/core"
-	"code-mate-core/language"
-	"code-mate-core/theme"
+	"github.com/belos-street/coder-mate-core/core"
+	"github.com/belos-street/coder-mate-core/language"
+	"github.com/belos-street/coder-mate-core/theme"
 )
 
 const DefaultPreStyle = `background: #1E1E1E; padding: 16px; border-radius: 8px; font-family: 'Consolas', 'Monaco', monospace; font-size: 14px; line-height: 1.5; white-space: pre;`

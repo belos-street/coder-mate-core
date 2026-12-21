@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sync"
 
-	"code-mate-core/theme/darkplus"
+	"github.com/belos-street/coder-mate-core/theme/darkplus"
 )
 
 const defaultFontFamily = "'Consolas', 'Monaco', monospace"

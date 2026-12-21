@@ -3,8 +3,8 @@ package typescript
 import (
 	"regexp"
 
-	"code-mate-core/core"
-	js "code-mate-core/language/javascript"
+	"github.com/belos-street/coder-mate-core/core"
+	js "github.com/belos-street/coder-mate-core/language/javascript"
 )
 
 var tsBuiltinTypes = regexp.MustCompile(`^(string|number|boolean|any|unknown|never|void|object|symbol|bigint|Array|Promise|Record|Partial|Pick|Omit|Readonly|Required)\b`)

@@ -5,11 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	codematecore "code-mate-core"
-	"code-mate-core/language"
-	js "code-mate-core/language/javascript"
-	py "code-mate-core/language/python"
-	"code-mate-core/theme"
+	codematecore "github.com/belos-street/coder-mate-core"
+	"github.com/belos-street/coder-mate-core/language"
+	js "github.com/belos-street/coder-mate-core/language/javascript"
+	py "github.com/belos-street/coder-mate-core/language/python"
+	"github.com/belos-street/coder-mate-core/theme"
 )
 
 func init() {

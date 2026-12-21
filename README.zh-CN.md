@@ -27,7 +27,7 @@ html, _ := hl.CodeToHtml(`const x: number = 42;`, "typescript")
 ### Go API
 
 ```go
-import codematecore "code-mate-core"
+import codematecore "github.com/belos-street/coder-mate-core"
 
 hl := codematecore.NewHighlighter(codematecore.HighlighterOptions{})
 

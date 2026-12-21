@@ -3,7 +3,7 @@ package gorule
 import (
 	"regexp"
 
-	"code-mate-core/core"
+	"github.com/belos-street/coder-mate-core/core"
 )
 
 var goKeywordsDecl = regexp.MustCompile(`^(package|import|func|var|const|type|struct|interface|map|chan)\b`)

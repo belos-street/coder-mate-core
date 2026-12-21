@@ -3,7 +3,7 @@ package yaml
 import (
 	"regexp"
 
-	"code-mate-core/core"
+	"github.com/belos-street/coder-mate-core/core"
 )
 
 var grammarRules = map[string][]core.GrammarRule{

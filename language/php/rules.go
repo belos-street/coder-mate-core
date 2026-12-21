@@ -3,7 +3,7 @@ package php
 import (
 	"regexp"
 
-	"code-mate-core/core"
+	"github.com/belos-street/coder-mate-core/core"
 )
 
 var phpKeywordsDecl = regexp.MustCompile(`^(namespace|use|class|interface|trait|enum|function|const)\b`)

@@ -3,7 +3,7 @@ package java
 import (
 	"regexp"
 
-	"code-mate-core/core"
+	"github.com/belos-street/coder-mate-core/core"
 )
 
 var javaKeywordsDecl = regexp.MustCompile(`^(package|import|class|interface|enum|record|extends|implements)\b`)

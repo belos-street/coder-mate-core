@@ -3,7 +3,7 @@ package language
 import (
 	"sync"
 
-	"code-mate-core/core"
+	"github.com/belos-street/coder-mate-core/core"
 )
 
 // builtinsMu 串行化「完整性检查 + 补齐注册」，保证并发首次调用时其他 Ensure 调用方

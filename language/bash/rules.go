@@ -3,7 +3,7 @@ package bash
 import (
 	"regexp"
 
-	"code-mate-core/core"
+	"github.com/belos-street/coder-mate-core/core"
 )
 
 var bashKeywords = regexp.MustCompile(`^(if|then|else|elif|fi|for|while|until|do|done|case|esac|in|select|time|coproc)\b`)

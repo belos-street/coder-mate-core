@@ -3,7 +3,7 @@ package javascript
 import (
 	"regexp"
 
-	"code-mate-core/core"
+	"github.com/belos-street/coder-mate-core/core"
 )
 
 func GetRules() map[string][]core.GrammarRule {

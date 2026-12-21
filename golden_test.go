@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"code-mate-core/core"
-	"code-mate-core/language"
+	"github.com/belos-street/coder-mate-core/core"
+	"github.com/belos-street/coder-mate-core/language"
 )
 
 // golden 基准一致性测试：testdata/golden/*.json 由 testdata/golden/dump.ts

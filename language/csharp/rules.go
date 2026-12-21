@@ -3,7 +3,7 @@ package csharp
 import (
 	"regexp"
 
-	"code-mate-core/core"
+	"github.com/belos-street/coder-mate-core/core"
 )
 
 var csKeywordsDecl = regexp.MustCompile(`^(namespace|using|class|interface|struct|enum|record|delegate|event)\b`)

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"code-mate-core/core"
+	"github.com/belos-street/coder-mate-core/core"
 )
 
 func requireToken(t *testing.T, tokens core.TokenStream, row, idx int) core.Token {

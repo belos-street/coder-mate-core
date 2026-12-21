@@ -3,7 +3,7 @@ package python
 import (
 	"regexp"
 
-	"code-mate-core/core"
+	"github.com/belos-street/coder-mate-core/core"
 )
 
 var pythonBuiltins = regexp.MustCompile(`^(print|len|range|str|int|float|dict|list|set|tuple|sum|min|max|abs|enumerate|zip|map|filter|any|all|open)\b`)

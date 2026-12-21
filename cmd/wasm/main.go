@@ -7,9 +7,9 @@ import (
 	"sync"
 	"syscall/js"
 
-	codematecore "code-mate-core"
-	"code-mate-core/language"
-	"code-mate-core/theme"
+	codematecore "github.com/belos-street/coder-mate-core"
+	"github.com/belos-street/coder-mate-core/language"
+	"github.com/belos-street/coder-mate-core/theme"
 )
 
 var (

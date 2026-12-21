@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"code-mate-core/core"
+	"github.com/belos-street/coder-mate-core/core"
 )
 
 var cppKeywordsDecl = regexp.MustCompile(`^(class|struct|union|enum|template|typename|using|namespace|concept)\b`)

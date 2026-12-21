@@ -6,9 +6,9 @@ import (
 	"sync"
 	"testing"
 
-	"code-mate-core/core"
-	"code-mate-core/language"
-	"code-mate-core/theme"
+	"github.com/belos-street/coder-mate-core/core"
+	"github.com/belos-street/coder-mate-core/language"
+	"github.com/belos-street/coder-mate-core/theme"
 )
 
 func init() {

@@ -3,7 +3,7 @@ package sql
 import (
 	"regexp"
 
-	"code-mate-core/core"
+	"github.com/belos-street/coder-mate-core/core"
 )
 
 var sqlKeywords = `(?i)^(select|from|where|group|by|order|having|limit|offset|insert|into|values|update|set|delete|join|left|right|full|outer|inner|on|as|distinct|union|all|create|alter|drop|table|view|index|truncate|case|when|then|else|end|with|returning|primary|key|foreign|references|constraint|and|or|not|in|like|between|exists|is|asc|desc)\b`
