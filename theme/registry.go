@@ -7,7 +7,7 @@ import (
 	"sync"
 )
 
-var DefaultThemeID = "dark-plus"
+const DefaultThemeID = "dark-plus"
 
 var themeAliasMap = map[string]string{
 	"dark":   "dark-plus",
@@ -181,22 +181,12 @@ func ListThemes() []*HighlightTheme {
 	return themes
 }
 
-func ResolveAlias(theme any) any {
-	if s, ok := theme.(string); ok {
-		normalized := normalizeThemeID(s)
-		if resolved, ok := themeAliasMap[normalized]; ok {
-			return resolved
-		}
-		return normalized
-	}
-	return theme
-}
-
 func ResolveTheme(theme any) (*HighlightTheme, error) {
 	switch v := theme.(type) {
 	case nil:
 		return GetTheme("")
 	case string:
+		// GetTheme 内部已处理别名与空白归一化
 		return GetTheme(v)
 	case *HighlightTheme:
 		if v == nil {
