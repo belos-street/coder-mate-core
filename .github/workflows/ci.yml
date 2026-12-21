@@ -36,6 +36,16 @@ jobs:
       - name: wasm build
         run: GOOS=js GOARCH=wasm go build -o /tmp/coder-mate.wasm ./cmd/wasm/
 
+      - name: wasm test
+        run: |
+          GOROOT=$(go env GOROOT)
+          if [ -d "$GOROOT/lib/wasm" ]; then
+            export PATH="$GOROOT/lib/wasm:$PATH"
+          else
+            export PATH="$GOROOT/misc/wasm:$PATH"
+          fi
+          GOOS=js GOARCH=wasm go test ./cmd/wasm/ -count=1
+
       - name: coverage gate
         run: |
           go test ./... -count=1 -coverpkg=./... -coverprofile=coverage.out
