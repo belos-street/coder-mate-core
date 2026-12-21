@@ -371,6 +371,8 @@ func TestEscapeHtml(t *testing.T) {
 		{"'s", "&#39;s"},
 		{"`code` $var", "`code` $var"},
 		{"\t", "&#9;"},
+		// 非法 UTF-8：HTML 输出按 rune 解码归一化为 U+FFFD（无损性只保证到 token 流）
+		{"a\xffb", "a\uFFFDb"},
 	}
 
 	for _, tt := range tests {
@@ -513,6 +515,38 @@ func TestCodeToHtml_DeterministicOutput(t *testing.T) {
 		if out != first {
 			t.Fatalf("non-deterministic output at iteration %d", i)
 		}
+	}
+}
+
+func TestCodeToHtml_InvalidUTF8Normalized(t *testing.T) {
+	hl := NewHighlighter(HighlighterOptions{})
+	code := "a\xffb"
+
+	// 分词层无损：token 文本拼回原始字节
+	tokens, err := hl.CodeToTokens(code, "javascript")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	var joined strings.Builder
+	for _, row := range tokens {
+		for _, tok := range row {
+			joined.WriteString(tok.Text)
+		}
+	}
+	if joined.String() != code {
+		t.Errorf("token stream should preserve raw bytes: got %q, want %q", joined.String(), code)
+	}
+
+	// HTML 渲染层按 rune 解码，非法字节归一化为 U+FFFD
+	html, err := hl.CodeToHtml(code, "javascript")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.Contains(html, "\xff") {
+		t.Errorf("HTML output should not contain raw invalid byte, got %q", html)
+	}
+	if !strings.Contains(html, "\uFFFD") {
+		t.Errorf("HTML output should normalize invalid UTF-8 to U+FFFD, got %q", html)
 	}
 }
 

@@ -70,6 +70,8 @@ func createCacheKey(langID, code string) string {
 	return langID + "\x00" + code
 }
 
+// escapeHtml 转义 HTML 文本。按 rune 遍历意味着非法 UTF-8 字节在 HTML
+// 输出中会被归一化为 U+FFFD（分词层仍按原字节无损保留，无损保证止于 token 流）。
 func escapeHtml(text string) string {
 	var b strings.Builder
 	b.Grow(len(text) + 16)
