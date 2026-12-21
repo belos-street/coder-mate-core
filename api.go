@@ -1,3 +1,8 @@
+// Package codematecore provides a deterministic, concurrency-safe syntax
+// highlighting engine for Go. It tokenizes source code with an FSM-based
+// tokenizer across 17 built-in languages and renders inline-styled HTML with
+// 10 built-in themes. Built-in languages and themes register automatically on
+// first use; the same package can be compiled to WebAssembly via ./cmd/wasm.
 package codematecore
 
 import (
@@ -51,8 +56,7 @@ func newHighlighter(opts HighlighterOptions) *highlighter {
 	language.EnsureBuiltinsRegistered()
 	theme.EnsureBuiltinsRegistered()
 
-	// 未知主题名 / 无效类型回退默认主题（文档化行为，见 ResolveThemeOrDefault）；
-	// GetTheme 内部已处理别名，无需先过 ResolveAlias
+	// 未知主题名 / 无效类型回退默认主题（文档化行为，见 ResolveThemeOrDefault）
 	currentTheme := theme.ResolveThemeOrDefault(opts.Theme)
 
 	return &highlighter{
