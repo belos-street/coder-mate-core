@@ -3,8 +3,10 @@
 package main
 
 import (
-	"encoding/json"
+	"fmt"
 	"math"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall/js"
 
@@ -181,29 +183,63 @@ func jsCodeToTokens(this js.Value, args []js.Value) interface{} {
 	return tokensResult(rows)
 }
 
-type wasmToken struct {
-	Text  string `json:"text"`
-	Scope string `json:"scope"`
-	Line  int    `json:"line"`
-	Col   [2]int `json:"col"`
+func writeJSONString(b *strings.Builder, s string) {
+	for _, r := range s {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 {
+				b.WriteString(fmt.Sprintf(`\u%04x`, r))
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
 }
 
-// tokensResult 用一次 JSON 编解码把 token 行转为 JS 对象：
-// 逐个 map[string]interface{} 经 syscall/js 反射转换开销大，JSON.parse 显著更快。
+// tokensResult 手写 JSON 后经 JSON.parse 转为 JS 对象：
+// 逐个 map[string]interface{} 经 syscall/js 反射转换开销大，而 encoding/json 会显著增大 WASM 体积。
 func tokensResult(rows core.TokenStream) interface{} {
-	tokenRows := make([][]wasmToken, len(rows))
+	var b strings.Builder
+	b.WriteString(`{"tokens":[`)
 	for i, row := range rows {
-		tokenRow := make([]wasmToken, len(row))
-		for j, token := range row {
-			tokenRow[j] = wasmToken{Text: token.Text, Scope: token.Scope, Line: token.Line, Col: token.Col}
+		if i > 0 {
+			b.WriteByte(',')
 		}
-		tokenRows[i] = tokenRow
+		b.WriteByte('[')
+		for j, token := range row {
+			if j > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(`{"text":"`)
+			writeJSONString(&b, token.Text)
+			b.WriteString(`","scope":"`)
+			writeJSONString(&b, token.Scope)
+			b.WriteString(`","line":`)
+			b.WriteString(strconv.Itoa(token.Line))
+			b.WriteString(`,"col":[`)
+			b.WriteString(strconv.Itoa(token.Col[0]))
+			b.WriteByte(',')
+			b.WriteString(strconv.Itoa(token.Col[1]))
+			b.WriteString(`]}`)
+		}
+		b.WriteByte(']')
 	}
-	encoded, err := json.Marshal(map[string]interface{}{"tokens": tokenRows})
-	if err != nil {
-		return errorResult("encode tokens: " + err.Error())
-	}
-	return js.Global().Get("JSON").Call("parse", string(encoded))
+	b.WriteString(`]}`)
+	return js.Global().Get("JSON").Call("parse", b.String())
 }
 
 func jsUpdateTheme(this js.Value, args []js.Value) interface{} {

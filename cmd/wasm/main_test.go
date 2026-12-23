@@ -217,6 +217,19 @@ func TestJSCodeToTokens_LineRows(t *testing.T) {
 	}
 }
 
+func TestJSCodeToTokens_JSONEscaping(t *testing.T) {
+	code := "const s = \"a\\\\b\\\"c\\t\\x01\";"
+	v := jsCodeToTokens(js.Value{}, []js.Value{js.ValueOf(code), js.ValueOf("javascript")}).(js.Value)
+	row := v.Get("tokens").Index(0)
+	var joined strings.Builder
+	for i := 0; i < row.Length(); i++ {
+		joined.WriteString(row.Index(i).Get("text").String())
+	}
+	if joined.String() != code {
+		t.Fatalf("joined tokens = %q, want %q", joined.String(), code)
+	}
+}
+
 func TestJSCodeToTokens_UTF8ByteColumns(t *testing.T) {
 	res := jsCodeToTokens(js.Value{}, []js.Value{js.ValueOf("const 标题 = 1;"), js.ValueOf("javascript")})
 	v := res.(js.Value)
