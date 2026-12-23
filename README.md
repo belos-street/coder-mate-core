@@ -80,6 +80,9 @@ GOOS=js GOARCH=wasm go build -o coder-mate.wasm ./cmd/wasm/
       const r = coderMateHighlight("const x = 1;", "javascript");
       document.body.innerHTML = r.html;
 
+      // Raw token stream (theme-independent, rows of { text, scope, line, col })
+      const { tokens } = coderMate.codeToTokens("const x = 1;", "javascript");
+
       // Multi-instance API
       const id = coderMate.createHighlighter({ theme: "github-light" });
       const r2 = coderMate.highlight(id, "print('hi')", "python");
@@ -98,6 +101,7 @@ GOOS=js GOARCH=wasm go build -o coder-mate.wasm ./cmd/wasm/
 | `coderMateHighlight(code, lang)` | Highlight with default instance, returns `{ html }` |
 | `coderMate.createHighlighter(options)` | Create instance, returns numeric ID |
 | `coderMate.highlight(id, code, lang)` | Highlight with specific instance |
+| `coderMate.codeToTokens(code, lang)` | Tokenize with default instance, returns `{ tokens }` (rows of raw `{ text, scope, line, col }`, no inline styles) |
 | `coderMate.updateTheme(id, theme)` | Switch theme on an instance |
 | `coderMate.dispose(id)` | Release instance memory |
 | `coderMate.getThemes()` | List available themes |
@@ -106,6 +110,24 @@ GOOS=js GOARCH=wasm go build -o coder-mate.wasm ./cmd/wasm/
 Options for `createHighlighter`: `theme` (string), `preStyle` (string), `lineClassPrefix` (string).
 
 All exported functions validate argument count, JS types, highlighter IDs, and option types. Invalid input returns `{ error }` instead of throwing.
+
+`codeToTokens` line convention: `tokens` is an array of rows, one per source line, and every row except the last line of a non-newline-terminated input ends with a separate newline token (`"\n"` or `"\r\n"`, scope `default`). Joining a row's token texts yields the original line content (plus its trailing newline when present). `col` is a 1-based inclusive UTF-8 byte-offset range. Token objects omit the theme `Style` field, so callers can map `scope` to their own CSS classes and switch themes without re-tokenizing.
+
+Build and test the WASM entry:
+
+```bash
+# Build
+GOOS=js GOARCH=wasm go build -ldflags="-s -w" -o coder-mate.wasm ./cmd/wasm/
+
+# Go tests
+go test ./...
+
+# WASM entry tests (run in Node via Go's wasm exec wrapper)
+GOOS=js GOARCH=wasm go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./cmd/wasm
+
+# If your shell exports a very large environment, Go's wasm argv/env buffer can overflow; use:
+env -i HOME="$HOME" PATH="$PATH" GOOS=js GOARCH=wasm go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./cmd/wasm
+```
 
 ## Supported Languages
 
@@ -220,6 +242,7 @@ bun run bench:js-language
 ## Related Projects
 
 - [coder-mate-core-js](https://github.com/belos-street/coder-mate-core-js) — The original TypeScript version with the same FSM-based tokenizer, supporting 17 languages and 10 themes. Serves as the reference implementation and is suitable for Node.js / Bun environments.
+- [code-viewer-preview](https://github.com/belos-street/code-viewer-preview) — Framework-agnostic code viewer component library (Core + Vue 3 + React) that integrates this engine's WASM build as a pluggable syntax highlighting backend with automatic local-JS fallback.
 
 ## Requirements
 

@@ -9,6 +9,20 @@ export interface HighlightResult {
   error?: string;
 }
 
+/** 单个原始 token：不含主题内联样式，col 为 1 起始、双端闭合的 UTF-8 字节偏移 */
+export interface WasmToken {
+  text: string;
+  scope: string;
+  line: number;
+  col: [number, number];
+}
+
+export interface TokensResult {
+  /** 按行分组的 token 行；每个非末行末尾保留换行 token（\n 或 \r\n） */
+  tokens?: WasmToken[][];
+  error?: string;
+}
+
 export interface HighlighterOptions {
   theme?: string;
   preStyle?: string;
@@ -33,6 +47,8 @@ declare global {
     /** Create an instance; returns a numeric id or `{ error }` on invalid options. */
     createHighlighter(options?: HighlighterOptions | null): number | HighlightResult;
     highlight(id: number, code: string, lang: string): HighlightResult;
+    /** Tokenize code with the default highlighter into rows of raw tokens (theme-independent). */
+    codeToTokens(code: string, lang: string): TokensResult;
     updateTheme(id: number, theme: string): void | HighlightResult;
     dispose(id: number): void | HighlightResult;
     getThemes(): ThemeInfo[];

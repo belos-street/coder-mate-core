@@ -111,6 +111,134 @@ func TestJSHighlightAndUpdateTheme_InvalidArgs(t *testing.T) {
 	}
 }
 
+func TestJSCodeToTokens_InvalidArgs(t *testing.T) {
+	requireErrorMessage(t, jsCodeToTokens(js.Value{}, []js.Value{js.ValueOf("code")}), "expected 2 arguments")
+	requireErrorMessage(t, jsCodeToTokens(js.Value{}, []js.Value{js.ValueOf(123), js.ValueOf("javascript")}), `"code" must be a string`)
+	requireErrorMessage(t, jsCodeToTokens(js.Value{}, []js.Value{js.ValueOf("const x = 1;"), js.ValueOf(nil)}), `"lang" must be a string`)
+	requireErrorMessage(t, jsCodeToTokens(js.Value{}, []js.Value{js.ValueOf("const x = 1;"), js.ValueOf("unknown")}), "is not registered")
+	requireErrorMessage(t, jsCodeToTokens(js.Value{}, []js.Value{js.ValueOf("const x = 1;"), js.ValueOf("")}), "cannot be empty")
+
+	res := jsCodeToTokens(js.Value{}, []js.Value{js.ValueOf(""), js.ValueOf("javascript")})
+	v, ok := res.(js.Value)
+	if !ok || !v.Get("error").IsUndefined() || v.Get("tokens").Length() != 0 {
+		t.Fatalf("expected empty tokens array, got %v", res)
+	}
+}
+
+func TestJSCodeToTokens_MultilineStateAndShape(t *testing.T) {
+	code := "const a = 1;\n/* comment line 1\n   comment line 2\n*/ const b = 2;"
+	res := jsCodeToTokens(js.Value{}, []js.Value{js.ValueOf(code), js.ValueOf("javascript")})
+	v, ok := res.(js.Value)
+	if !ok || !v.Get("error").IsUndefined() {
+		t.Fatalf("expected tokens result, got %v", res)
+	}
+	rows := v.Get("tokens")
+	if rows.Length() != 4 {
+		t.Fatalf("rows length = %d, want 4", rows.Length())
+	}
+
+	// 第二、三行位于多行注释内部：跨行状态必须保持 comment.block 作用域
+	findScope := func(row js.Value, scopeSubstr string) bool {
+		for i := 0; i < row.Length(); i++ {
+			if strings.Contains(row.Index(i).Get("scope").String(), scopeSubstr) {
+				return true
+			}
+		}
+		return false
+	}
+	if !findScope(rows.Index(1), "comment.block.js") || !findScope(rows.Index(2), "comment.block.js") {
+		t.Fatalf("expected multi-line comment scopes on rows 1 and 2")
+	}
+
+	line2 := rows.Index(2)
+	first := line2.Index(0)
+	if first.Get("text").String() != "   comment line 2" {
+		t.Errorf("row 2 first token text = %q", first.Get("text").String())
+	}
+	if first.Get("line").Int() != 3 {
+		t.Errorf("row 2 first token line = %d, want 3", first.Get("line").Int())
+	}
+	if first.Get("scope").String() != "comment.block.js" {
+		t.Errorf("row 2 first token scope = %q", first.Get("scope").String())
+	}
+	// 每个非末行末尾有独立换行 token
+	lastTokenOfRow0 := rows.Index(0).Index(rows.Index(0).Length() - 1)
+	if lastTokenOfRow0.Get("text").String() != "\n" {
+		t.Errorf("row 0 last token = %q, want newline", lastTokenOfRow0.Get("text").String())
+	}
+	// col 为 1 起始、双端闭合的 UTF-8 字节偏移
+	col := first.Get("col")
+	if col.Length() != 2 || col.Index(0).Int() != 1 || col.Index(1).Int() != 17 {
+		t.Errorf("row 2 first token col = [%d,%d], want [1,17]", col.Index(0).Int(), col.Index(1).Int())
+	}
+}
+
+func TestJSCodeToTokens_LineRows(t *testing.T) {
+	cases := []struct {
+		name     string
+		code     string
+		wantRows int
+	}{
+		{name: "no trailing newline", code: "a\nb", wantRows: 2},
+		{name: "trailing newline", code: "a\nb\n", wantRows: 2},
+		{name: "blank lines", code: "a\n\n\nb", wantRows: 4},
+		{name: "crlf", code: "a\r\nb\r\n", wantRows: 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			v := jsCodeToTokens(js.Value{}, []js.Value{js.ValueOf(tc.code), js.ValueOf("javascript")}).(js.Value)
+			rows := v.Get("tokens")
+			if rows.Length() != tc.wantRows {
+				t.Fatalf("rows length = %d, want %d", rows.Length(), tc.wantRows)
+			}
+			for i := 0; i < rows.Length(); i++ {
+				row := rows.Index(i)
+				if row.Length() == 0 {
+					t.Fatalf("row %d is empty", i)
+				}
+				for j := 0; j < row.Length(); j++ {
+					token := row.Index(j)
+					if token.Get("text").Type() != js.TypeString || token.Get("scope").Type() != js.TypeString {
+						t.Errorf("row %d token %d missing text/scope strings", i, j)
+					}
+					if token.Get("line").Int() != i+1 {
+						t.Errorf("row %d token %d line = %d, want %d", i, j, token.Get("line").Int(), i+1)
+					}
+				}
+			}
+		})
+	}
+
+	// CRLF 行以 \r\n 作为独立末尾 token
+	v := jsCodeToTokens(js.Value{}, []js.Value{js.ValueOf("a\r\nb"), js.ValueOf("javascript")}).(js.Value)
+	last := v.Get("tokens").Index(0).Index(v.Get("tokens").Index(0).Length() - 1)
+	if last.Get("text").String() != "\r\n" {
+		t.Errorf("crlf row last token = %q, want \\r\\n", last.Get("text").String())
+	}
+}
+
+func TestJSCodeToTokens_UTF8ByteColumns(t *testing.T) {
+	res := jsCodeToTokens(js.Value{}, []js.Value{js.ValueOf("const 标题 = 1;"), js.ValueOf("javascript")})
+	v := res.(js.Value)
+	rows := v.Get("tokens")
+	row := rows.Index(0)
+	found := false
+	for i := 0; i < row.Length(); i++ {
+		token := row.Index(i)
+		if token.Get("text").String() == "标" {
+			found = true
+			col := token.Get("col")
+			// "const " 为 6 字节，'标' 占 3 字节 → [7, 9]
+			if col.Index(0).Int() != 7 || col.Index(1).Int() != 9 {
+				t.Errorf("cjk col = [%d,%d], want [7,9]", col.Index(0).Int(), col.Index(1).Int())
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expected cjk token in rows")
+	}
+}
+
 func TestJSDispose_InvalidArgs(t *testing.T) {
 	requireErrorMessage(t, jsDispose(js.Value{}, nil), "expected 1 argument")
 	if res := jsDispose(js.Value{}, []js.Value{js.ValueOf(123456)}); res != nil {

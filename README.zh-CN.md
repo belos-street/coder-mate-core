@@ -80,6 +80,9 @@ GOOS=js GOARCH=wasm go build -o coder-mate.wasm ./cmd/wasm/
       const r = coderMateHighlight("const x = 1;", "javascript");
       document.body.innerHTML = r.html;
 
+      // 原始 token 流（主题无关，按行分组 { text, scope, line, col }）
+      const { tokens } = coderMate.codeToTokens("const x = 1;", "javascript");
+
       // 多实例 API
       const id = coderMate.createHighlighter({ theme: "github-light" });
       const r2 = coderMate.highlight(id, "print('hi')", "python");
@@ -98,6 +101,7 @@ GOOS=js GOARCH=wasm go build -o coder-mate.wasm ./cmd/wasm/
 | `coderMateHighlight(code, lang)` | 使用默认实例高亮，返回 `{ html }` |
 | `coderMate.createHighlighter(options)` | 创建实例，返回数字 ID |
 | `coderMate.highlight(id, code, lang)` | 使用指定实例高亮 |
+| `coderMate.codeToTokens(code, lang)` | 使用默认实例分词，返回 `{ tokens }`（按行分组的原始 `{ text, scope, line, col }`，不含内联样式） |
 | `coderMate.updateTheme(id, theme)` | 切换实例主题 |
 | `coderMate.dispose(id)` | 释放实例内存 |
 | `coderMate.getThemes()` | 列出可用主题 |
@@ -106,6 +110,24 @@ GOOS=js GOARCH=wasm go build -o coder-mate.wasm ./cmd/wasm/
 `createHighlighter` 的选项：`theme`（string）、`preStyle`（string）、`lineClassPrefix`（string）。
 
 所有导出函数都会校验参数个数、JS 类型、高亮器 ID 与选项类型。无效输入返回 `{ error }`，不会抛出异常。
+
+`codeToTokens` 行切分约定：`tokens` 是按源码行分组的二维数组；除末行无换行符的输入外，每行末尾保留一个独立换行 token（`"\n"` 或 `"\r\n"`，scope 为 `default`）。拼接某行 token 的 `text` 可还原原始行内容（含末尾换行符，如有）。`col` 为 1 起始、双端闭合的 UTF-8 字节偏移区间。token 不包含主题 `Style` 字段，调用方可自行把 `scope` 映射到目标 CSS 类名，切换主题无需重新分词。
+
+构建与测试 WASM 入口：
+
+```bash
+# 构建
+GOOS=js GOARCH=wasm go build -ldflags="-s -w" -o coder-mate.wasm ./cmd/wasm/
+
+# Go 测试
+go test ./...
+
+# WASM 入口测试（通过 Go 自带的 wasm exec 在 Node 中运行）
+GOOS=js GOARCH=wasm go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./cmd/wasm
+
+# 若 shell 环境变量体积过大触发 wasm argv/env 缓冲区上限，可改用精简环境：
+env -i HOME="$HOME" PATH="$PATH" GOOS=js GOARCH=wasm go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./cmd/wasm
+```
 
 ## 支持的语言
 
@@ -220,6 +242,7 @@ bun run bench:js-language
 ## 相关项目
 
 - [coder-mate-core-js](https://github.com/belos-street/coder-mate-core-js) — 原始 TypeScript 版本，采用相同的 FSM 分词器，支持 17 种语言与 10 套主题。作为参考实现，适用于 Node.js / Bun 环境。
+- [code-viewer-preview](https://github.com/belos-street/code-viewer-preview) — 框架无关代码查看器组件库（Core + Vue 3 + React），把本引擎的 WASM 构建接入为可插拔语法高亮后端，并在不可用时自动降级本地 JS 分词。
 
 ## 环境要求
 

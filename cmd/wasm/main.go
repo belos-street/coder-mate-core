@@ -3,11 +3,13 @@
 package main
 
 import (
+	"encoding/json"
 	"math"
 	"sync"
 	"syscall/js"
 
 	codematecore "github.com/belos-street/coder-mate-core"
+	"github.com/belos-street/coder-mate-core/core"
 	"github.com/belos-street/coder-mate-core/language"
 	"github.com/belos-street/coder-mate-core/theme"
 )
@@ -30,6 +32,7 @@ func main() {
 	coderMate := map[string]interface{}{
 		"createHighlighter": js.FuncOf(jsCreateHighlighter),
 		"highlight":         js.FuncOf(jsHighlight),
+		"codeToTokens":      js.FuncOf(jsCodeToTokens),
 		"updateTheme":       js.FuncOf(jsUpdateTheme),
 		"dispose":           js.FuncOf(jsDispose),
 		"getThemes":         js.FuncOf(jsGetThemes),
@@ -154,6 +157,53 @@ func jsHighlight(this js.Value, args []js.Value) interface{} {
 		return errorResult(err.Error())
 	}
 	return successResult(result)
+}
+
+// jsCodeToTokens 用默认实例把整段代码分词为按行分组的原始 token 流。
+// 返回的 token 只含 text/scope/line/col，不带主题内联 Style（主题无关，供前端映射类名）。
+func jsCodeToTokens(this js.Value, args []js.Value) interface{} {
+	if len(args) < 2 {
+		return errorResult("expected 2 arguments: code, lang")
+	}
+	code, ok := stringArg(args[0])
+	if !ok {
+		return errorResult(`argument "code" must be a string`)
+	}
+	lang, ok := stringArg(args[1])
+	if !ok {
+		return errorResult(`argument "lang" must be a string`)
+	}
+
+	rows, err := defaultHL.CodeToTokens(code, lang)
+	if err != nil {
+		return errorResult(err.Error())
+	}
+	return tokensResult(rows)
+}
+
+type wasmToken struct {
+	Text  string `json:"text"`
+	Scope string `json:"scope"`
+	Line  int    `json:"line"`
+	Col   [2]int `json:"col"`
+}
+
+// tokensResult 用一次 JSON 编解码把 token 行转为 JS 对象：
+// 逐个 map[string]interface{} 经 syscall/js 反射转换开销大，JSON.parse 显著更快。
+func tokensResult(rows core.TokenStream) interface{} {
+	tokenRows := make([][]wasmToken, len(rows))
+	for i, row := range rows {
+		tokenRow := make([]wasmToken, len(row))
+		for j, token := range row {
+			tokenRow[j] = wasmToken{Text: token.Text, Scope: token.Scope, Line: token.Line, Col: token.Col}
+		}
+		tokenRows[i] = tokenRow
+	}
+	encoded, err := json.Marshal(map[string]interface{}{"tokens": tokenRows})
+	if err != nil {
+		return errorResult("encode tokens: " + err.Error())
+	}
+	return js.Global().Get("JSON").Call("parse", string(encoded))
 }
 
 func jsUpdateTheme(this js.Value, args []js.Value) interface{} {
