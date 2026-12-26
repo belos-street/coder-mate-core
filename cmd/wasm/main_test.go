@@ -258,3 +258,90 @@ func TestJSDispose_InvalidArgs(t *testing.T) {
 		t.Errorf("expected idempotent nil for unknown numeric id, got %v", res)
 	}
 }
+
+func makeChunkOptions(t *testing.T, state interface{}, startLine interface{}) js.Value {
+	t.Helper()
+	obj := js.Global().Get("Object").New()
+	if state != nil {
+		obj.Set("state", state)
+	}
+	if startLine != nil {
+		obj.Set("startLine", startLine)
+	}
+	return obj
+}
+
+func TestJSCodeToTokensChunk_InvalidArgs(t *testing.T) {
+	requireErrorMessage(t, jsCodeToTokensChunk(js.Value{}, []js.Value{js.ValueOf("code")}), "expected 2 arguments")
+	requireErrorMessage(t, jsCodeToTokensChunk(js.Value{}, []js.Value{js.ValueOf(123), js.ValueOf("javascript")}), `"code" must be a string`)
+	requireErrorMessage(t, jsCodeToTokensChunk(js.Value{}, []js.Value{js.ValueOf("const x = 1;"), js.ValueOf(nil)}), `"lang" must be a string`)
+	requireErrorMessage(t, jsCodeToTokensChunk(js.Value{}, []js.Value{js.ValueOf("const x = 1;"), js.ValueOf("javascript"), js.ValueOf("bad")}), "options must be an object")
+	requireErrorMessage(t, jsCodeToTokensChunk(js.Value{}, []js.Value{js.ValueOf("x"), js.ValueOf("javascript"), makeChunkOptions(t, 123, nil)}), `option "state" must be a string`)
+	for _, badLine := range []interface{}{0, -1, 1.5, "1", math.NaN(), math.Inf(1)} {
+		requireErrorMessage(t, jsCodeToTokensChunk(js.Value{}, []js.Value{js.ValueOf("x"), js.ValueOf("javascript"), makeChunkOptions(t, nil, badLine)}), `option "startLine" must be a positive integer`)
+	}
+	requireErrorMessage(t, jsCodeToTokensChunk(js.Value{}, []js.Value{js.ValueOf("x"), js.ValueOf("javascript"), makeChunkOptions(t, "bad-state", nil)}), "invalid state encoding")
+	requireErrorMessage(t, jsCodeToTokensChunk(js.Value{}, []js.Value{js.ValueOf("x"), js.ValueOf("unknown")}), "is not registered")
+	requireErrorMessage(t, jsCodeToTokensChunk(js.Value{}, []js.Value{js.ValueOf("x"), js.ValueOf("")}), "cannot be empty")
+}
+
+func TestJSCodeToTokensChunk_StateCarryAndStartLine(t *testing.T) {
+	// 空代码返回空 tokens 与可继续传递的初始状态
+	emptyRes := jsCodeToTokensChunk(js.Value{}, []js.Value{js.ValueOf(""), js.ValueOf("javascript")}).(js.Value)
+	if !emptyRes.Get("error").IsUndefined() || emptyRes.Get("tokens").Length() != 0 {
+		t.Fatalf("expected empty tokens result, got %v", emptyRes)
+	}
+	initialState := emptyRes.Get("state").String()
+	if initialState == "" {
+		t.Fatal("expected non-empty initial state encoding")
+	}
+
+	// 第一段停在多行注释内部，第二段从该状态继续
+	first := jsCodeToTokensChunk(js.Value{}, []js.Value{
+		js.ValueOf("/* comment line 1\n   comment line 2"),
+		js.ValueOf("javascript"),
+	}).(js.Value)
+	if !first.Get("error").IsUndefined() {
+		t.Fatalf("first chunk error: %v", first.Get("error").String())
+	}
+	midState := first.Get("state").String()
+	if midState == initialState {
+		t.Fatalf("expected state to change inside block comment, got %q", midState)
+	}
+
+	second := jsCodeToTokensChunk(js.Value{}, []js.Value{
+		js.ValueOf("*/ const b = 2;"),
+		js.ValueOf("javascript"),
+		makeChunkOptions(t, midState, 3),
+	}).(js.Value)
+	if !second.Get("error").IsUndefined() {
+		t.Fatalf("second chunk error: %v", second.Get("error").String())
+	}
+	rows := second.Get("tokens")
+	if rows.Length() != 1 {
+		t.Fatalf("rows length = %d, want 1", rows.Length())
+	}
+	firstToken := rows.Index(0).Index(0)
+	if firstToken.Get("scope").String() != "comment.block.js" {
+		t.Errorf("first token scope = %q, want comment.block.js", firstToken.Get("scope").String())
+	}
+	if firstToken.Get("text").String() != "*/" {
+		t.Errorf("first token text = %q, want */", firstToken.Get("text").String())
+	}
+	if firstToken.Get("line").Int() != 3 {
+		t.Errorf("first token line = %d, want 3", firstToken.Get("line").Int())
+	}
+	if second.Get("state").String() != initialState {
+		t.Errorf("end state = %q, want initial state %q", second.Get("state").String(), initialState)
+	}
+
+	// 与整段分词结果对比：拼接文本与 scope 一致
+	fullCode := "/* comment line 1\n   comment line 2\n*/ const b = 2;"
+	full := jsCodeToTokensChunk(js.Value{}, []js.Value{js.ValueOf(fullCode), js.ValueOf("javascript")}).(js.Value)
+	if !full.Get("error").IsUndefined() {
+		t.Fatalf("full chunk error: %v", full.Get("error").String())
+	}
+	if full.Get("state").String() != second.Get("state").String() {
+		t.Errorf("chunked end state %q != full end state %q", second.Get("state").String(), full.Get("state").String())
+	}
+}

@@ -83,6 +83,10 @@ GOOS=js GOARCH=wasm go build -o coder-mate.wasm ./cmd/wasm/
       // Raw token stream (theme-independent, rows of { text, scope, line, col })
       const { tokens } = coderMate.codeToTokens("const x = 1;", "javascript");
 
+      // Chunked tokenization: carry FSM state across chunks (multi-line comments, strings)
+      const first = coderMate.codeToTokensChunk("/* open", "javascript", { startLine: 1 });
+      const second = coderMate.codeToTokensChunk("still comment */", "javascript", { state: first.state, startLine: 2 });
+
       // Multi-instance API
       const id = coderMate.createHighlighter({ theme: "github-light" });
       const r2 = coderMate.highlight(id, "print('hi')", "python");
@@ -102,6 +106,7 @@ GOOS=js GOARCH=wasm go build -o coder-mate.wasm ./cmd/wasm/
 | `coderMate.createHighlighter(options)` | Create instance, returns numeric ID |
 | `coderMate.highlight(id, code, lang)` | Highlight with specific instance |
 | `coderMate.codeToTokens(code, lang)` | Tokenize with default instance, returns `{ tokens }` (rows of raw `{ text, scope, line, col }`, no inline styles) |
+| `coderMate.codeToTokensChunk(code, lang, options?)` | Tokenize one chunk from an optional FSM `state` (`options: { state?: string, startLine?: number }`), returns `{ tokens, state }` with the end state for the next chunk |
 | `coderMate.updateTheme(id, theme)` | Switch theme on an instance |
 | `coderMate.dispose(id)` | Release instance memory |
 | `coderMate.getThemes()` | List available themes |
@@ -112,6 +117,8 @@ Options for `createHighlighter`: `theme` (string), `preStyle` (string), `lineCla
 All exported functions validate argument count, JS types, highlighter IDs, and option types. Invalid input returns `{ error }` instead of throwing.
 
 `codeToTokens` line convention: `tokens` is an array of rows, one per source line, and every row except the last line of a non-newline-terminated input ends with a separate newline token (`"\n"` or `"\r\n"`, scope `default`). Joining a row's token texts yields the original line content (plus its trailing newline when present). `col` is a 1-based inclusive UTF-8 byte-offset range. Token objects omit the theme `Style` field, so callers can map `scope` to their own CSS classes and switch themes without re-tokenizing.
+
+`codeToTokensChunk` splits a document into line-aligned chunks: pass the previous chunk's `state` into the next call (`options.startLine` keeps `token.line` globally numbered). The state is an opaque encoded FSM state stack (including dynamic state parameters such as C++ raw-string delimiters), so multi-line comments, template strings, triple-quoted strings and fenced code blocks stay consistent across chunk boundaries. An invalid `state` encoding returns `{ error }`.
 
 Build and test the WASM entry:
 

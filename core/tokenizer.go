@@ -222,17 +222,46 @@ func newStateStack(original []string) []string {
 	return s
 }
 
-func Parse(code string, spec *TokenizerSpec) TokenStream {
+// normalizeParserContext 归一化外部传入的解析上下文：空状态栈回退初始状态，
+// 非正行列归一为 1，并复制状态栈保证解析过程不修改调用方切片。
+func normalizeParserContext(ctx ParserContext, spec *TokenizerSpec) ParserContext {
+	stateStack := ctx.StateStack
+	if len(stateStack) == 0 {
+		stateStack = []string{spec.InitialState}
+	}
+	line := ctx.Line
+	if line <= 0 {
+		line = 1
+	}
+	col := ctx.Col
+	if col <= 0 {
+		col = 1
+	}
+	// 预留扩容空间，解析过程原地 push/pop 避免每个 token 拷贝整栈
+	owned := make([]string, len(stateStack), len(stateStack)+4)
+	copy(owned, stateStack)
+	return ParserContext{StateStack: owned, Line: line, Col: col}
+}
+
+func cloneParserContext(ctx ParserContext) ParserContext {
+	return ParserContext{
+		StateStack: newStateStack(ctx.StateStack),
+		Line:       ctx.Line,
+		Col:        ctx.Col,
+	}
+}
+
+// ParseFromState 从给定解析上下文（状态栈与行列）继续分词，返回本段 token 流与结束上下文。
+// 用于分块/按需分词：把上一段的结束上下文传给下一段即可保持跨行 FSM 状态（多行注释、字符串等）。
+// 返回的上下文状态栈是独立切片，可安全跨段传递；输入 ctx 不会被修改。
+func ParseFromState(code string, spec *TokenizerSpec, ctx ParserContext) (TokenStream, ParserContext) {
+	work := normalizeParserContext(ctx, spec)
 	if len(code) == 0 {
-		return nil
+		return nil, cloneParserContext(work)
 	}
 	var rows TokenStream
 	var currentRowTokens []Token
 	remainingCode := code
-	ctx := NewParserContext(spec.InitialState)
-	// Parse 是 ctx 的唯一所有者：状态栈原地 push/pop，避免每个 token 拷贝整栈
-	ctx.StateStack = make([]string, 1, 4)
-	ctx.StateStack[0] = spec.InitialState
 
 	for len(remainingCode) > 0 {
 		// 行首换行按字节判断（\n 或 \r\n），避免每轮正则匹配
@@ -247,41 +276,41 @@ func Parse(code string, spec *TokenizerSpec) TokenStream {
 			currentRowTokens = append(currentRowTokens, Token{
 				Text:  lineBreakText,
 				Scope: spec.FallbackScope,
-				Line:  ctx.Line,
-				Col:   [2]int{ctx.Col, ctx.Col + lineBreakLen - 1},
+				Line:  work.Line,
+				Col:   [2]int{work.Col, work.Col + lineBreakLen - 1},
 				Style: TokenStyle{},
 			})
 
 			rows = append(rows, currentRowTokens)
 			currentRowTokens = []Token{}
-			ctx.Line++
-			ctx.Col = 1
+			work.Line++
+			work.Col = 1
 
 			remainingCode = remainingCode[lineBreakLen:]
 			continue
 		}
 
-		rule, matchedText := matchRule(remainingCode, ctx, spec)
+		rule, matchedText := matchRule(remainingCode, &work, spec)
 		var token Token
 		if rule == nil || len(matchedText) == 0 {
 			// 无命中或零宽匹配防护：按 1 rune 兜底消费
-			token = fallbackTokenInPlace(remainingCode, ctx, spec)
+			token = fallbackTokenInPlace(remainingCode, &work, spec)
 		} else {
 			token = Token{
 				Text:  matchedText,
 				Scope: rule.Scope,
-				Line:  ctx.Line,
-				Col:   [2]int{ctx.Col, ctx.Col + len(matchedText) - 1},
+				Line:  work.Line,
+				Col:   [2]int{work.Col, work.Col + len(matchedText) - 1},
 				Style: TokenStyle{},
 			}
 			if rule.PushState != "" {
-				ctx.StateStack = append(ctx.StateStack, rulePushState(rule, matchedText))
+				work.StateStack = append(work.StateStack, rulePushState(rule, matchedText))
 			}
-			if rule.PopState && len(ctx.StateStack) > 1 {
+			if rule.PopState && len(work.StateStack) > 1 {
 				// 与 TS 版对齐：栈底 pop 静默忽略
-				ctx.StateStack = ctx.StateStack[:len(ctx.StateStack)-1]
+				work.StateStack = work.StateStack[:len(work.StateStack)-1]
 			}
-			ctx.Col = token.Col[1] + 1
+			work.Col = token.Col[1] + 1
 		}
 
 		if strings.Contains(token.Text, "\n") {
@@ -298,11 +327,11 @@ func Parse(code string, spec *TokenizerSpec) TokenStream {
 				if strings.Contains(splitToken.Text, "\n") {
 					rows = append(rows, currentRowTokens)
 					currentRowTokens = []Token{}
-					ctx.Line = splitToken.Line + 1
-					ctx.Col = 1
+					work.Line = splitToken.Line + 1
+					work.Col = 1
 				} else {
-					ctx.Line = splitToken.Line
-					ctx.Col = splitToken.Col[1] + 1
+					work.Line = splitToken.Line
+					work.Col = splitToken.Col[1] + 1
 				}
 			}
 		} else {
@@ -316,5 +345,13 @@ func Parse(code string, spec *TokenizerSpec) TokenStream {
 		rows = append(rows, currentRowTokens)
 	}
 
+	return rows, cloneParserContext(work)
+}
+
+func Parse(code string, spec *TokenizerSpec) TokenStream {
+	if len(code) == 0 {
+		return nil
+	}
+	rows, _ := ParseFromState(code, spec, *NewParserContext(spec.InitialState))
 	return rows
 }

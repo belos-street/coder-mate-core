@@ -35,6 +35,7 @@ func main() {
 		"createHighlighter": js.FuncOf(jsCreateHighlighter),
 		"highlight":         js.FuncOf(jsHighlight),
 		"codeToTokens":      js.FuncOf(jsCodeToTokens),
+		"codeToTokensChunk": js.FuncOf(jsCodeToTokensChunk),
 		"updateTheme":       js.FuncOf(jsUpdateTheme),
 		"dispose":           js.FuncOf(jsDispose),
 		"getThemes":         js.FuncOf(jsGetThemes),
@@ -183,6 +184,94 @@ func jsCodeToTokens(this js.Value, args []js.Value) interface{} {
 	return tokensResult(rows)
 }
 
+// encodeStateStack 把 FSM 状态栈编码为不透明字符串：逐项长度前缀（len:value），
+// 避免状态名中的动态参数（含 \x00 或任意字符）与分隔符冲突。
+func encodeStateStack(stack []string) string {
+	var b strings.Builder
+	for _, entry := range stack {
+		b.WriteString(strconv.Itoa(len(entry)))
+		b.WriteByte(':')
+		b.WriteString(entry)
+	}
+	return b.String()
+}
+
+// decodeStateStack 解码 encodeStateStack 的结果；空字符串表示未指定起始状态（使用语言初始状态）。
+func decodeStateStack(encoded string) ([]string, error) {
+	if encoded == "" {
+		return nil, nil
+	}
+	var stack []string
+	rest := encoded
+	for len(rest) > 0 {
+		colon := strings.IndexByte(rest, ':')
+		if colon <= 0 {
+			return nil, fmt.Errorf("invalid state encoding")
+		}
+		length, err := strconv.Atoi(rest[:colon])
+		if err != nil || length < 0 || colon+1+length > len(rest) {
+			return nil, fmt.Errorf("invalid state encoding")
+		}
+		stack = append(stack, rest[colon+1:colon+1+length])
+		rest = rest[colon+1+length:]
+	}
+	return stack, nil
+}
+
+// jsCodeToTokensChunk 从可选起始状态分词一段代码（通常为若干行拼接的文本），
+// 返回本段 token 行与结束状态字符串，供前端分块/按需分词按段传递 FSM 状态。
+// options: { state?: string, startLine?: number }，startLine 默认 1。
+func jsCodeToTokensChunk(this js.Value, args []js.Value) interface{} {
+	if len(args) < 2 {
+		return errorResult("expected 2 arguments: code, lang")
+	}
+	code, ok := stringArg(args[0])
+	if !ok {
+		return errorResult(`argument "code" must be a string`)
+	}
+	lang, ok := stringArg(args[1])
+	if !ok {
+		return errorResult(`argument "lang" must be a string`)
+	}
+
+	state := ""
+	startLine := 1
+	if len(args) > 2 && !args[2].IsUndefined() && !args[2].IsNull() {
+		opts := args[2]
+		if opts.Type() != js.TypeObject {
+			return errorResult("options must be an object")
+		}
+		if v := opts.Get("state"); !v.IsUndefined() && !v.IsNull() {
+			s, ok := stringArg(v)
+			if !ok {
+				return errorResult(`option "state" must be a string`)
+			}
+			state = s
+		}
+		if v := opts.Get("startLine"); !v.IsUndefined() && !v.IsNull() {
+			if v.Type() != js.TypeNumber {
+				return errorResult(`option "startLine" must be a positive integer`)
+			}
+			f := v.Float()
+			if math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) || f < 1 || f > float64(maxHighlighterID) {
+				return errorResult(`option "startLine" must be a positive integer`)
+			}
+			startLine = int(f)
+		}
+	}
+
+	stack, err := decodeStateStack(state)
+	if err != nil {
+		return errorResult(err.Error())
+	}
+	ctx := core.ParserContext{StateStack: stack, Line: startLine, Col: 1}
+	rows, next, err := core.TokenizeFromState(code, lang, ctx)
+	if err != nil {
+		return errorResult(err.Error())
+	}
+	return chunkTokensResult(rows, encodeStateStack(next.StateStack))
+}
+
 func writeJSONString(b *strings.Builder, s string) {
 	for _, r := range s {
 		switch r {
@@ -210,11 +299,10 @@ func writeJSONString(b *strings.Builder, s string) {
 	}
 }
 
-// tokensResult 手写 JSON 后经 JSON.parse 转为 JS 对象：
+// writeTokensJSON 把 token 行写成 JSON 数组（手写编码控制 WASM 体积）：
 // 逐个 map[string]interface{} 经 syscall/js 反射转换开销大，而 encoding/json 会显著增大 WASM 体积。
-func tokensResult(rows core.TokenStream) interface{} {
-	var b strings.Builder
-	b.WriteString(`{"tokens":[`)
+func writeTokensJSON(b *strings.Builder, rows core.TokenStream) {
+	b.WriteByte('[')
 	for i, row := range rows {
 		if i > 0 {
 			b.WriteByte(',')
@@ -225,9 +313,9 @@ func tokensResult(rows core.TokenStream) interface{} {
 				b.WriteByte(',')
 			}
 			b.WriteString(`{"text":"`)
-			writeJSONString(&b, token.Text)
+			writeJSONString(b, token.Text)
 			b.WriteString(`","scope":"`)
-			writeJSONString(&b, token.Scope)
+			writeJSONString(b, token.Scope)
 			b.WriteString(`","line":`)
 			b.WriteString(strconv.Itoa(token.Line))
 			b.WriteString(`,"col":[`)
@@ -238,8 +326,30 @@ func tokensResult(rows core.TokenStream) interface{} {
 		}
 		b.WriteByte(']')
 	}
-	b.WriteString(`]}`)
-	return js.Global().Get("JSON").Call("parse", b.String())
+	b.WriteByte(']')
+}
+
+func parseJSONResult(json string) interface{} {
+	return js.Global().Get("JSON").Call("parse", json)
+}
+
+// tokensResult 手写 JSON 后经 JSON.parse 转为 JS 对象。
+func tokensResult(rows core.TokenStream) interface{} {
+	var b strings.Builder
+	b.WriteString(`{"tokens":`)
+	writeTokensJSON(&b, rows)
+	b.WriteByte('}')
+	return parseJSONResult(b.String())
+}
+
+func chunkTokensResult(rows core.TokenStream, state string) interface{} {
+	var b strings.Builder
+	b.WriteString(`{"state":"`)
+	writeJSONString(&b, state)
+	b.WriteString(`","tokens":`)
+	writeTokensJSON(&b, rows)
+	b.WriteByte('}')
+	return parseJSONResult(b.String())
 }
 
 func jsUpdateTheme(this js.Value, args []js.Value) interface{} {

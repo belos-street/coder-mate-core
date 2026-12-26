@@ -23,6 +23,8 @@ window.coderMateHighlight(code, lang) → { html: string } | { error: string }
 window.coderMate.createHighlighter(options) → highlighterId  // int, 从 1 开始递增
 window.coderMate.highlight(highlighterId, code, lang) → { html: string } | { error: string }
 window.coderMate.codeToTokens(code, lang) → { tokens: WasmToken[][] } | { error: string }
+window.coderMate.codeToTokensChunk(code, lang, options?) → { tokens: WasmToken[][], state: string } | { error: string }
+// options: { state?: string, startLine?: number }；state 为不透明 FSM 状态栈编码，跨块传递保留多行注释/字符串状态
 window.coderMate.updateTheme(highlighterId, theme) → void
 window.coderMate.dispose(highlighterId) → void  // 释放 Go 端持有的实例和缓存
 

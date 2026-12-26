@@ -83,6 +83,10 @@ GOOS=js GOARCH=wasm go build -o coder-mate.wasm ./cmd/wasm/
       // 原始 token 流（主题无关，按行分组 { text, scope, line, col }）
       const { tokens } = coderMate.codeToTokens("const x = 1;", "javascript");
 
+      // 分块分词：块间传递 FSM 状态（多行注释、跨行字符串等）
+      const first = coderMate.codeToTokensChunk("/* open", "javascript", { startLine: 1 });
+      const second = coderMate.codeToTokensChunk("still comment */", "javascript", { state: first.state, startLine: 2 });
+
       // 多实例 API
       const id = coderMate.createHighlighter({ theme: "github-light" });
       const r2 = coderMate.highlight(id, "print('hi')", "python");
@@ -102,6 +106,7 @@ GOOS=js GOARCH=wasm go build -o coder-mate.wasm ./cmd/wasm/
 | `coderMate.createHighlighter(options)` | 创建实例，返回数字 ID |
 | `coderMate.highlight(id, code, lang)` | 使用指定实例高亮 |
 | `coderMate.codeToTokens(code, lang)` | 使用默认实例分词，返回 `{ tokens }`（按行分组的原始 `{ text, scope, line, col }`，不含内联样式） |
+| `coderMate.codeToTokensChunk(code, lang, options?)` | 从可选 FSM 状态 `state` 分词一段分块（`options: { state?: string, startLine?: number }`），返回 `{ tokens, state }`，结束状态可传给下一分块 |
 | `coderMate.updateTheme(id, theme)` | 切换实例主题 |
 | `coderMate.dispose(id)` | 释放实例内存 |
 | `coderMate.getThemes()` | 列出可用主题 |
@@ -112,6 +117,8 @@ GOOS=js GOARCH=wasm go build -o coder-mate.wasm ./cmd/wasm/
 所有导出函数都会校验参数个数、JS 类型、高亮器 ID 与选项类型。无效输入返回 `{ error }`，不会抛出异常。
 
 `codeToTokens` 行切分约定：`tokens` 是按源码行分组的二维数组；除末行无换行符的输入外，每行末尾保留一个独立换行 token（`"\n"` 或 `"\r\n"`，scope 为 `default`）。拼接某行 token 的 `text` 可还原原始行内容（含末尾换行符，如有）。`col` 为 1 起始、双端闭合的 UTF-8 字节偏移区间。token 不包含主题 `Style` 字段，调用方可自行把 `scope` 映射到目标 CSS 类名，切换主题无需重新分词。
+
+`codeToTokensChunk` 用于把文档按行分块分词：把上一块返回的 `state` 传给下一块的 `options.state`（`options.startLine` 用于保持 `token.line` 的全局行号），即可跨块保留多行注释、跨行模板字符串、三引号字符串、围栏代码块等 FSM 状态；`state` 是状态栈（含 C++ 原始字符串分隔符等动态状态参数）的不透明编码，非法编码返回 `{ error }`。
 
 构建与测试 WASM 入口：
 

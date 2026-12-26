@@ -14,6 +14,12 @@ type LanguageAdapter interface {
 	Parse(code string) TokenStream
 }
 
+// StatefulLanguageAdapter 是可选接口：支持从给定解析上下文继续分词，
+// 供分块/按需分词跨段保留 FSM 状态（多行注释、字符串等）。
+type StatefulLanguageAdapter interface {
+	ParseFromState(code string, ctx ParserContext) (TokenStream, ParserContext)
+}
+
 var (
 	registryMu       sync.RWMutex
 	languageRegistry = make(map[string]LanguageAdapter)
@@ -255,6 +261,24 @@ func Tokenize(code, langID string) (TokenStream, error) {
 	return lang.Parse(code), nil
 }
 
+// TokenizeFromState 从给定解析上下文继续分词，返回 token 流与结束上下文。
+// 语言适配器需实现 StatefulLanguageAdapter（内置语言均通过 NewSpecAdapter 支持）。
+func TokenizeFromState(code, langID string, ctx ParserContext) (TokenStream, ParserContext, error) {
+	if langID == "" {
+		return nil, ParserContext{}, fmt.Errorf("language id cannot be empty")
+	}
+	lang, ok := GetLanguage(langID)
+	if !ok {
+		return nil, ParserContext{}, fmt.Errorf("language %q is not registered", normalizeID(langID))
+	}
+	stateful, ok := lang.(StatefulLanguageAdapter)
+	if !ok {
+		return nil, ParserContext{}, fmt.Errorf("language %q does not support stateful tokenization", normalizeID(langID))
+	}
+	rows, next := stateful.ParseFromState(code, ctx)
+	return rows, next, nil
+}
+
 func ClearRegistry() {
 	registryMu.Lock()
 	defer registryMu.Unlock()
@@ -277,4 +301,25 @@ func (a simpleAdapter) Parse(code string) TokenStream { return a.parse(code) }
 // （值类型含 func 字段不可比较，无法可靠判重）。
 func NewSimpleAdapter(id string, aliases []string, parse func(code string) TokenStream) LanguageAdapter {
 	return &simpleAdapter{id: id, aliases: aliases, parse: parse}
+}
+
+// specAdapter 由 TokenizerSpec 驱动的适配器，同时支持整段与跨段状态分词。
+type specAdapter struct {
+	id      string
+	aliases []string
+	spec    *TokenizerSpec
+}
+
+func (a *specAdapter) ID() string                    { return a.id }
+func (a *specAdapter) Aliases() []string             { return a.aliases }
+func (a *specAdapter) Parse(code string) TokenStream { return Parse(code, a.spec) }
+func (a *specAdapter) ParseFromState(code string, ctx ParserContext) (TokenStream, ParserContext) {
+	return ParseFromState(code, a.spec, ctx)
+}
+
+// NewSpecAdapter 构造由 TokenizerSpec 驱动的内置语言适配器：
+// 除 LanguageAdapter 外还实现 StatefulLanguageAdapter，供分块分词跨段保留 FSM 状态。
+// 返回指针以便注册表按实例同一性幂等去重。
+func NewSpecAdapter(id string, aliases []string, spec *TokenizerSpec) LanguageAdapter {
+	return &specAdapter{id: id, aliases: aliases, spec: spec}
 }
